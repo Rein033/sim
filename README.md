@@ -71,7 +71,7 @@ kode-emu runs on esp-emu 1.3.0, which models the Kode Dot's screen (MIPI-DSI), i
 
 ## Install
 
-kode-emu is made for macOS on Apple silicon. Its tests pass on Linux too, but building and running firmware there has not been tried yet: tell us how it goes.
+kode-emu is made for macOS on Apple silicon. It also builds and runs firmware on Linux: tried on Debian 12, x86_64 (see [Linux](docs/GUIDE.md#linux) in the guide).
 
 1. **ESP-IDF v6.1**, the version kodeOS is built with, installed in `~/.espressif` with Espressif's installer.
 2. **Rust**, stable, from [rustup.rs](https://rustup.rs).
@@ -87,7 +87,7 @@ ln -sf "$PWD/target/release/kode-emu" ~/.local/bin/kode-emu
 
 - Keep the folder where it is: kode-emu uses its `web/`.
 - On its first run, kode-emu installs esp-emu 1.3.0 with Espressif's installer, and builds the C5's firmware with your ESP-IDF, both in its own cache.
-- On Linux, install `mtools` too: kode-emu uses it to make the microSD image.
+- On Linux, install `rsync` and `mtools` too (Debian/Ubuntu: `sudo apt install rsync mtools`): kode-emu copies the project with rsync and makes the microSD image with mtools.
 
 ## Use
 
