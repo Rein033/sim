@@ -73,6 +73,8 @@ kode-emu runs on esp-emu 1.3.0, which models the Kode Dot's screen (MIPI-DSI), i
 
 kode-emu is made for macOS on Apple silicon. Its tests pass on Linux too, but building and running firmware there has not been tried yet: tell us how it goes.
 
+To install everything in one go (ESP-IDF, Rust, kode-sim and kodeOS) on macOS, Linux or Windows (WSL2), use the scripts in [`site/`](site/), which the download page offers.
+
 1. **ESP-IDF v6.1**, the version kodeOS is built with, installed in `~/.espressif` with Espressif's installer.
 2. **Rust**, stable, from [rustup.rs](https://rustup.rs).
 3. **Google Chrome or Microsoft Edge**, for the emulator's window. Without them, the Kode Dot opens in your usual browser.
