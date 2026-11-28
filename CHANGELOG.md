@@ -57,6 +57,9 @@ the component kode-emu linked into a build for the emulator, is gone.
 
 ### Changed
 
+- **The C5 runs kode_slave_c5 v0.1.3** (was v0.1.2). Its image carries its
+  release, so kodeOS's `info` says `c5="0.1.3" c5_fit=yes` instead of `-`.
+  It is built once, the first time, beside the old one.
 - **`kode-emu build` builds as for the board, always.** Nothing is linked
   in for the emulator, so what it makes is what you flash on a Kode Dot.
   `--board` is accepted and does nothing, so older scripts run.

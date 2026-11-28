@@ -443,6 +443,20 @@ async def joined_and_ready(k):
     await console_ready(k)
 
 
+async def test_kodeos_finds_the_c5_running_kode_c5_s_pinned_release(exe, kodeos, tmp_path):
+    """The C5 runs kode_slave_c5 at kode-emu's pin (c5.rs, C5_VERSION), whose
+    image carries its release: kodeOS reads it over the link, and finds it
+    new enough for itself."""
+    k = await boot(exe, tmp_path, kodeos)
+    try:
+        await joined_and_ready(k)
+        await k.console_in("info")
+        await console_line(k, r'>\|fw kodeos=\S+ c5="0\.1\.3" c5_min=\S+ c5_fit=yes', 30)
+        no_panic(k)
+    finally:
+        await k.stop()
+
+
 async def test_what_kodeos_sends_through_the_infrared_comes_back_decoded(exe, kodeos, tmp_path):
     """The emitters are on the C5 (its own firmware's RMT, a 38 kHz carrier
     on IO24): kode-emu reads them as a remote's receiver would, and says the
