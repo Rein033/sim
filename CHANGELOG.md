@@ -11,6 +11,15 @@ the component kode-emu linked into a build for the emulator, is gone.
 
 ### Added
 
+- **A phone for the Bluetooth.** The C5's BLE controller is now Google
+  Bumble's virtual one (esp-emu's `--ble-hci`), with a phone on the same
+  link that the window's new **Phone (Bluetooth)** drives: it scans,
+  connects, reads the GATT database, reads, writes and subscribes, and pairs
+  with the code the Kode Dot shows on its screen, typed on the page. Paired,
+  kodeOS's BLE console answers it. Bumble is installed from PyPI the first
+  time, into kode-emu's tools folder; without it the C5 advertises and
+  nothing connects, as before.
+- The page's rows marked hidden are hidden (a row's flex display used to win).
 - **An NFC tag held to the reader.** kode-emu is the Kode Dot's ST25R3916B
   on SPI, as far as ST's RFAL goes to read a tag, and the tag is an
   ISO 14443-3A Type 2 one (NTAG-like) with a 4- or 7-byte UID and, if

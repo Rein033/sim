@@ -62,6 +62,7 @@
   .card h2 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em;
     color: var(--muted); margin: 0 0 8px; }
   .row { display: flex; align-items: center; gap: 10px; }
+  [hidden] { display: none !important; }   /* hidden wins over a class's display */
   .row + .row { margin-top: 8px; }
   #state { font-weight: 600; }
   #state.running { color: #6fd08c; } #state.off { color: var(--muted); } #state.crashed { color: var(--bad); }
@@ -227,6 +228,18 @@
       <div class="row"><span style="flex:1"></span>
         <button id="nfchold" title="Holds the tag (a Type 2, NTAG-like) to the Kode Dot's NFC antenna">Hold</button>
         <button id="nfcaway" title="Takes the tag away">Take away</button></div>
+    </div>
+    <div class="card" id="blecard">
+      <h2>Phone (Bluetooth)</h2>
+      <div class="row"><span id="blest" class="muted">Not connected.</span><span style="flex:1"></span>
+        <button id="blescan" title="The phone looks for Bluetooth devices around it">Scan</button>
+        <button id="blepair" hidden title="Pairs with the Kode Dot: it shows a code on its screen">Pair</button>
+        <button id="bledisc" hidden title="The phone hangs up">Disconnect</button></div>
+      <ul id="bledevs"></ul>
+      <div class="row" id="blepin" hidden><span class="muted">Code on the Kode Dot's screen:</span><span style="flex:1"></span>
+        <input id="blepinv" size="7" inputmode="numeric" aria-label="Pairing code"><button id="blepinsend">Send</button></div>
+      <ul id="blechars"></ul>
+      <details class="row"><summary class="muted">What the phone hears</summary><pre id="blelog"></pre></details>
     </div>
     <div class="card console">
       <h2>Console</h2>

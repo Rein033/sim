@@ -40,6 +40,7 @@ class Kode:
         self.backlog: collections.deque[tuple[int, bytes]] = collections.deque()
         self.console: list[str] = []          # every line, from the first
         self.usb: dict = {}                   # the computer on the USB-C port, as last told
+        self.ble: list[dict] = []             # what the Bluetooth phone did and heard, in order
         self.on_line: list = []
         self.state = None
         self.last_frame_at: dict[int, float] = {}   # frame type: loop time it last came
@@ -87,6 +88,8 @@ class Kode:
                         self.state = j["state"]
                     if "usb" in j:
                         self.usb = j["usb"]
+                    if "ble" in j:
+                        self.ble.append(j["ble"])
                 self._more.set()
         finally:
             self._eof = True
@@ -102,6 +105,17 @@ class Kode:
 
     async def console_in(self, line: str) -> None:
         await self.send_json({"console_in": line})
+
+    async def ble_event(self, ev: str, timeout: float, pred=lambda e: True) -> dict:
+        """The Bluetooth phone's next `ev` that `pred` likes, said since the page connected."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while loop.time() < end:
+            for e in self.ble:
+                if e.get("ev") == ev and pred(e):
+                    return e
+            await asyncio.sleep(0.1)
+        raise TimeoutError(f"no BLE {ev}; heard {self.ble[-10:]}")
 
     async def console_bytes(self, data: bytes) -> None:
         """Raw console input - a payload, newlines and NULs among it - through the serial port."""

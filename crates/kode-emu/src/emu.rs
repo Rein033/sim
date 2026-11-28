@@ -236,6 +236,8 @@ pub struct Emu {
     c5: Option<C5>,
     /// The infrared in front of the C5, once attached to it.
     ir: Arc<OnceLock<crate::ir::Ir>>,
+    /// The phone on the C5's Bluetooth, if Bumble is there.
+    phone: Option<crate::ble::Phone>,
 }
 
 /// The C5's esp-emu, and what it leaves behind.
@@ -271,10 +273,13 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         return Err(format!("could not start {}: there is no such file", exe.display()));
     }
     // The C5 first: the P4 connects to its socket as it boots.
-    let c5 = if cfg.wifi { Some(start_c5(&exe, cfg).await?) } else { None };
-    let sock = c5.as_ref().map(|c| c.scratch[0].clone());
-    // What the board and the infrared do, for the bridge.
+    // What the board, the infrared and the Bluetooth phone do, for the bridge.
     let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    // The phone first: its controller is listening when the C5 boots.
+    let phone = if cfg.wifi { start_phone(ev_tx.clone()).await } else { None };
+    let ble_port = phone.as_ref().map(|(port, _)| *port);
+    let c5 = if cfg.wifi { Some(start_c5(&exe, cfg, ble_port).await?) } else { None };
+    let sock = c5.as_ref().map(|c| c.scratch[0].clone());
     // The infrared, in front of the C5 from its start: what an app sends
     // comes back as frames, and a remote's can be played into it.
     let ir: Arc<OnceLock<crate::ir::Ir>> = Arc::new(OnceLock::new());
@@ -390,6 +395,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         stdin: Mutex::new(stdin),
         c5,
         ir,
+        phone: phone.map(|(_, p)| p),
     };
     let fail = |emu: Emu, e: String| async move {
         emu.stop().await;
@@ -487,7 +493,34 @@ fn c5_scratch(name: &str) -> PathBuf {
 /// The C5's esp-emu, listening on its SDIO socket: Kode's C5 firmware, the
 /// network behind it (esp-emu's open soft AP, [`crate::c5::SSID`], NAT'd
 /// through the Mac, with the forwards), its console into the cache's c5.log.
-async fn start_c5(exe: &std::path::Path, cfg: &Launch) -> Result<C5, String> {
+/// The Bluetooth phone, its controller on a port of its own: None, and the C5
+/// keeps esp-emu's own controller, when Bumble is not there and will not
+/// install.
+async fn start_phone(ev_tx: mpsc::UnboundedSender<chips::Out>) -> Option<(u16, crate::ble::Phone)> {
+    let started = tokio::task::spawn_blocking(move || -> Result<(u16, crate::ble::Phone), String> {
+        crate::ble::ensure()?;
+        let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
+        let sink: crate::ble::Sink = Arc::new(move |ev| {
+            let _ = ev_tx.send(chips::Out::Ble(ev));
+        });
+        let phone = crate::ble::Phone::start(port, sink).map_err(|e| e.to_string())?;
+        Ok((port, phone))
+    })
+    .await;
+    match started {
+        Ok(Ok(p)) => Some(p),
+        Ok(Err(e)) => {
+            eprintln!("kode-emu: no Bluetooth phone: {e}");
+            None
+        }
+        Err(e) => {
+            eprintln!("kode-emu: no Bluetooth phone: {e}");
+            None
+        }
+    }
+}
+
+async fn start_c5(exe: &std::path::Path, cfg: &Launch, ble_port: Option<u16>) -> Result<C5, String> {
     let img = tokio::task::spawn_blocking(crate::c5::ensure).await.map_err(|e| e.to_string())?.map_err(|e| e.0)?;
     let sock = c5_scratch("h.sock");
     let _ = std::fs::remove_file(&sock);
@@ -506,6 +539,10 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch) -> Result<C5, String> {
     cmd.arg("--hosted").arg(format!("bridge:slave:{}", sock.display()));
     cmd.args(["--net", &net_arg(&cfg.forwards, cfg.restrict)]);
     cmd.args(["--wifi-ssid", crate::c5::SSID, "--wifi-password", ""]);
+    if let Some(port) = ble_port {
+        // Its Bluetooth controller is the phone's virtual link.
+        cmd.args(["--ble-hci", &format!("tcp:127.0.0.1:{port}")]);
+    }
     if kept.is_some() {
         cmd.arg("--save-state");
     }
@@ -622,6 +659,17 @@ impl Emu {
     /// chips last heard it; 0 before they are attached.
     /// A remote's NEC frame into the infrared receiver, as one pointed at
     /// the Kode Dot gives it.
+    /// One of the page's commands to the Bluetooth phone.
+    pub fn ble_command(&self, c: &serde_json::Value) -> Result<(), String> {
+        match &self.phone {
+            Some(p) => {
+                p.command(c);
+                Ok(())
+            }
+            None => Err("there is no Bluetooth phone: Bumble is not installed, or there is no C5 (--no-wifi)".into()),
+        }
+    }
+
     pub fn ir_send_nec(&self, addr: u16, cmd: u16) -> Result<(), String> {
         match self.ir.get() {
             Some(ir) => ir.send_nec(addr, cmd).map_err(|e| e.to_string()),
@@ -704,6 +752,7 @@ mod tests {
             stdin: Mutex::new(None),
             c5: None,
             ir: Arc::new(OnceLock::new()),
+            phone: None,
         }
     }
 
