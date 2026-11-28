@@ -230,12 +230,16 @@ pub struct Emu {
     stdin: Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
     /// The C5's esp-emu, if it came up: stopped with the P4's.
     c5: Option<C5>,
+    /// The infrared in front of the C5, once attached to it.
+    ir: Arc<OnceLock<crate::ir::Ir>>,
 }
 
 /// The C5's esp-emu, and what it leaves behind.
 struct C5 {
     pid: i32,
     exit: watch::Receiver<Option<i32>>,
+    /// Its `--cosim-tcp`: the infrared's pins.
+    cosim: String,
     /// The socket and the run's flash.
     scratch: Vec<PathBuf>,
 }
@@ -265,6 +269,22 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // The C5 first: the P4 connects to its socket as it boots.
     let c5 = if cfg.wifi { Some(start_c5(&exe, cfg).await?) } else { None };
     let sock = c5.as_ref().map(|c| c.scratch[0].clone());
+    // What the board and the infrared do, for the bridge.
+    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+    // The infrared, in front of the C5 from its start: what an app sends
+    // comes back as frames, and a remote's can be played into it.
+    let ir: Arc<OnceLock<crate::ir::Ir>> = Arc::new(OnceLock::new());
+    if let Some(c5) = &c5 {
+        let (cosim, ir, tx) = (c5.cosim.clone(), ir.clone(), ev_tx.clone());
+        tokio::task::spawn_blocking(move || {
+            let sink: crate::ir::Sink = Arc::new(move |frame| {
+                let _ = tx.send(chips::Out::Ir(frame));
+            });
+            if let Ok(i) = crate::ir::Ir::attach(&cosim, sink) {
+                let _ = ir.set(i);
+            }
+        });
+    }
     let (out_r, out_w) = io::pipe().map_err(|e| e.to_string())?;
     let out_w2 = out_w.try_clone().map_err(|e| e.to_string())?;
     let mut cmd = Command::new(&exe);
@@ -365,6 +385,7 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         gone,
         stdin: Mutex::new(stdin),
         c5,
+        ir,
     };
     let fail = |emu: Emu, e: String| async move {
         emu.stop().await;
@@ -376,7 +397,6 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
     // instruction. The boot before that one is a board with nothing on its
     // bus. The co-simulation socket is what says esp-emu is up: the chips'
     // connect waits for it.
-    let (ev_tx, ev_rx) = mpsc::unbounded_channel();
     let sink: chips::Sink = Box::new(move |o| {
         let _ = ev_tx.send(o);
     });
@@ -466,8 +486,11 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch) -> Result<C5, String> {
     let _ = std::fs::create_dir_all(cache_dir());
     let log = std::fs::File::create(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
     let log2 = log.try_clone().map_err(|e| e.to_string())?;
+    let cosim_socket = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let cosim = cosim_socket.local_addr().map_err(|e| e.to_string())?.to_string();
     let mut cmd = Command::new(exe);
     cmd.args(["--chip", "esp32c5"]).arg("--firmware").arg(&flash).arg("--elf").arg(&img.elf);
+    cmd.args(["--cosim-tcp", &cosim]);
     cmd.arg("--hosted").arg(format!("bridge:slave:{}", sock.display()));
     cmd.args(["--net", &net_arg(&cfg.forwards, cfg.restrict)]);
     cmd.args(["--wifi-ssid", crate::c5::SSID, "--wifi-password", ""]);
@@ -475,6 +498,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch) -> Result<C5, String> {
         cmd.arg("--save-state");
     }
     cmd.stdin(Stdio::null()).stdout(log).stderr(log2).kill_on_drop(true);
+    drop(cosim_socket);
     let mut child = cmd.spawn().map_err(|e| format!("could not start the C5's {}: {e}", exe.display()))?;
     let pid = child.id().unwrap_or(0) as i32;
     LIVE.lock().unwrap_or_else(PoisonError::into_inner).push(pid);
@@ -491,7 +515,7 @@ async fn start_c5(exe: &std::path::Path, cfg: &Launch) -> Result<C5, String> {
     if kept.is_none() {
         scratch.push(run);
     }
-    let c5 = C5 { pid, exit, scratch };
+    let c5 = C5 { pid, exit, cosim, scratch };
     let deadline = tokio::time::Instant::now() + C5_WAIT;
     while !sock.exists() {
         let exited = *c5.exit.borrow();
@@ -584,6 +608,15 @@ impl Emu {
 
     /// The emulated time, in ns since the chip's last reset, as the board's
     /// chips last heard it; 0 before they are attached.
+    /// A remote's NEC frame into the infrared receiver, as one pointed at
+    /// the Kode Dot gives it.
+    pub fn ir_send_nec(&self, addr: u16, cmd: u16) -> Result<(), String> {
+        match self.ir.get() {
+            Some(ir) => ir.send_nec(addr, cmd).map_err(|e| e.to_string()),
+            None => Err("the infrared is on the C5, and there is no C5 (--no-wifi), or it is not up yet".into()),
+        }
+    }
+
     pub fn now_ns(&self) -> u64 {
         self.clock.get().map_or(0, |c| c.now_ns())
     }
@@ -658,6 +691,7 @@ mod tests {
             gone,
             stdin: Mutex::new(None),
             c5: None,
+            ir: Arc::new(OnceLock::new()),
         }
     }
 

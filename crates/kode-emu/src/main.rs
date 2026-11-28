@@ -14,6 +14,7 @@ mod chips;
 mod emu;
 mod hid;
 mod install;
+mod ir;
 mod panel;
 mod proto;
 mod review;

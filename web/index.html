@@ -201,6 +201,14 @@
       </div>
       <details class="row" style="margin-top:8px"><summary class="muted">What the computer does</summary><pre id="usblog"></pre></details>
     </div>
+    <div class="card" id="ircard">
+      <h2>Infrared</h2>
+      <div class="row muted" id="irsent">The Kode Dot has sent nothing yet.</div>
+      <div class="row"><span class="muted">A remote, NEC:</span><span style="flex:1"></span>
+        <input id="iraddr" value="0x00FF" size="7" title="The NEC address, 16 bits (0x... or decimal)" aria-label="NEC address">
+        <input id="ircmd" value="0x40BF" size="7" title="The NEC command, 16 bits (0x... or decimal)" aria-label="NEC command">
+        <button id="irsend" title="Points a remote at the Kode Dot and presses it: the frame into its receiver">Send</button></div>
+    </div>
     <div class="card console">
       <h2>Console</h2>
       <pre id="log"></pre>

@@ -1,6 +1,6 @@
 //! One running Kode Dot, served to any number of pages.
 //!
-//! The bridge owns esp-emu: it starts it, reads its UART1 and its console,
+//! The bridge owns esp-emu: it starts it, reads its console,
 //! and keeps what a page needs to draw the device from scratch - the
 //! screen, the panel, the LED, the battery and the power state - so that a
 //! page that connects late, or reloads, is sent all of it at once.
@@ -8,14 +8,16 @@
 //! Page to bridge: binary KD frames for the Kode Dot's chips (TOUCH,
 //! BUTTONS, BATTERY, and PCM_IN for the codec's microphone), and JSON
 //! `{"console_in": line}`, `{"power": "on"|"reset"}`, `{"sd": bool}`,
-//! `{"mic": bool}` (the Mac's microphone on or off, for every page).
+//! `{"mic": bool}` (the Mac's microphone on or off, for every page),
+//! `{"ir": {"nec": {"addr": n, "cmd": n}}}` (a remote pointed at the Kode Dot).
 //! BOT and PAD_LEFT held together for [`RESET_HOLD`] reset the chip, as the
 //! board's reset circuit does.
 //!
 //! Bridge to page: the firmware's frames as they come - the chips' LED,
 //! HAPTIC and POWER_OFF, the speaker's PCM_OUT, MIC_START and MIC_STOP among
 //! them - and JSON `{"console": line}`,
-//! `{"state": ..., "detail": ...}`, `{"battery": {...}}`, `{"sd": bool}`.
+//! `{"state": ..., "detail": ...}`, `{"battery": {...}}`, `{"sd": bool}`,
+//! `{"ir": {"sent": {...}}}` (what an app sent through the infrared).
 //!
 //! Every method is short and never waits on a page: the state sits behind
 //! one mutex held for a few copies at a time, and each page has a queue of
@@ -617,6 +619,10 @@ impl Bridge {
                         me.usb_do(todo);
                         continue;
                     }
+                    Out::Ir(frame) => {
+                        me.ir_sent(&frame);
+                        continue;
+                    }
                 };
                 me.from_firmware(frame.0, frame.1);
             }
@@ -861,8 +867,35 @@ impl Bridge {
         }
     }
 
+    /// What an app sent through the infrared: said on the console and to
+    /// every page.
+    fn ir_sent(&self, frame: &[crate::ir::Symbol]) {
+        let said = crate::ir::describe(frame);
+        self.line(&format!("[kode-emu] IR out: {said}"));
+        let nec = crate::ir::nec(frame).map(|(addr, cmd)| json!({"addr": addr, "cmd": cmd}));
+        let symbols: Vec<_> = frame.iter().map(|s| [s.mark_us, s.space_us]).collect();
+        self.lock().broadcast_json(json!({"ir": {"sent": {"nec": nec, "said": said, "symbols": symbols}}}));
+    }
+
+    /// A remote pointed at the Kode Dot: its NEC frame into the receiver.
+    pub fn ir_send_nec(&self, addr: u16, cmd: u16) -> Result<(), String> {
+        match self.lock().running_emu() {
+            Some(emu) => emu.ir_send_nec(addr, cmd),
+            None => Err("the Kode Dot is off".into()),
+        }
+    }
+
     /// A JSON message from a page.
     pub async fn from_page_json(self: &Arc<Self>, j: &Value) {
+        if let Some(nec) = j.get("ir").and_then(|i| i.get("nec")) {
+            let field = |k| nec.get(k).and_then(Value::as_u64).and_then(|v| u16::try_from(v).ok());
+            if let (Some(addr), Some(cmd)) = (field("addr"), field("cmd")) {
+                match self.ir_send_nec(addr, cmd) {
+                    Ok(()) => self.line(&format!("[kode-emu] IR in: NEC addr=0x{addr:04x} cmd=0x{cmd:04x}")),
+                    Err(e) => self.line(&format!("[kode-emu] IR in: {e}")),
+                }
+            }
+        }
         if let Some(sd) = j.get("sd") {
             self.set_card_in(truthy(sd)).await;
         }

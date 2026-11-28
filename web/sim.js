@@ -104,9 +104,21 @@ function onJson(j) {
   }
   if ("sd" in j) $("sdin").checked = !!j.sd;
   if ("usb" in j) usbPanel(j.usb);
+  if ("ir" in j && j.ir.sent) $("irsent").textContent = `Sent: ${j.ir.sent.said}`;
   if ("battery" in j) { $("pct").value = j.battery.percent; $("pctv").textContent = `${j.battery.percent} %`; $("usb").checked = j.battery.usb; }
 }
 
+
+// ---- The infrared: what the Kode Dot sends, and a remote pointed at it ------
+$("irsend").onclick = () => {
+  const num = (id) => Number($(id).value.trim());   // Number() takes 0x... too
+  const addr = num("iraddr"), cmd = num("ircmd");
+  if (![addr, cmd].every((v) => Number.isInteger(v) && v >= 0 && v <= 0xFFFF)) {
+    $("irsent").textContent = "The address and the command are 16 bits each: 0 to 0xFFFF.";
+    return;
+  }
+  sendJson({ ir: { nec: { addr, cmd } } });
+};
 
 // ---- The computer on the USB cable ---------------------------------------
 // usbhost.rs enumerates, mounts and types; this only shows it and asks.
