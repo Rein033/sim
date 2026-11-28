@@ -41,10 +41,12 @@ pub enum Out {
     MicRate(u32),
     /// What the panel shows: a band of the picture, or its state.
     Screen(Shown),
-    /// The chip reset: the firmware boots again (kemu or not).
+    /// The chip reset: the firmware boots again.
     Reset,
     /// The USB host's port: a UsbLink or a UsbResult, for [`crate::usblink`].
     Usb(cosim::Payload),
+    /// A frame the app sent through the infrared (the C5's, [`crate::ir`]).
+    Ir(Vec<crate::ir::Symbol>),
 }
 
 /// What happens outside the bus, for whoever shows it (a page, a log).
@@ -111,8 +113,11 @@ impl Chips {
     pub fn attach(cosim: &str, sink: Sink) -> io::Result<Chips> {
         let mut client = Client::connect(cosim, Duration::from_secs(10))?;
         let mut board = Board::new();
-        let mut claims =
-            vec![Claim::Gpio { drive: (1 << PIN_IOEXP_INT) | (1 << PIN_BUTTON_TOP) | (1 << PIN_NFC_IRQ), watch: 0 }];
+        let mut claims = vec![Claim::Gpio {
+            drive: (1 << PIN_IOEXP_INT) | (1 << PIN_BUTTON_TOP) | (1 << PIN_NFC_IRQ),
+            watch: 0,
+            edge: 0,
+        }];
         claims.extend(board.addrs().into_iter().map(|addr| Claim::I2c { addr, scl: SCL, sda: SDA }));
         claims.push(Claim::I2s { dout: Some(PIN_I2S_DOUT), din: Some(PIN_I2S_DIN) });
         claims.push(Claim::Dsi { vc: 0 });

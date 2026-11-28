@@ -19,8 +19,10 @@ pub use client::Client;
 /// What a device claims when it registers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Claim {
-    /// Pins it drives (exclusive) and pins whose every transition it hears.
-    Gpio { drive: u64, watch: u64 },
+    /// Pins it drives (exclusive), pins whose every transition it hears,
+    /// and pins whose transitions it hears in runs ([`Payload::GpioEdges`]):
+    /// a carrier or an LED strip's frame in a few messages.
+    Gpio { drive: u64, watch: u64, edge: u64 },
     /// The device at this 7-bit address, on these two pads.
     I2c { addr: u8, scl: u8, sda: u8 },
     /// The audio device on these I2S data pads, named from the chip's end:
@@ -151,6 +153,14 @@ pub enum Payload {
     I2sOut(Vec<u8>),
     /// For the panel on a DSI virtual channel.
     Dsi(Dsi),
+    /// A run of a pin's edges (a [`Claim::Gpio`] `edge` pin): it reached
+    /// `first_level` at the message's time and toggled after each width;
+    /// the level after the last one is open.
+    GpioEdges {
+        pin: u8,
+        first_level: bool,
+        widths_ns: Vec<u32>,
+    },
     /// The USB host's port: a device is there (its pull-up is on and its
     /// bus reset over) or not; sent once the claim is in and on each change.
     UsbLink {
@@ -249,11 +259,14 @@ pub fn register(name: &str, claims: &[Claim]) -> Vec<u8> {
     for c in claims {
         let mut inner = vec![];
         match *c {
-            Claim::Gpio { drive, watch } => {
+            Claim::Gpio { drive, watch, edge } => {
                 let mut g = vec![];
                 vf(&mut g, 1, drive);
                 if watch != 0 {
                     vf(&mut g, 2, watch);
+                }
+                if edge != 0 {
+                    vf(&mut g, 4, edge);
                 }
                 ld(&mut inner, 1, &g);
             }
@@ -305,6 +318,25 @@ pub fn gpio_drive(at_ns: u64, pin: u8, level: bool) -> Vec<u8> {
 
 /// EmulatorMessage.bus_reply to an I2C request: the bytes read back (empty
 /// for a write), or None for a NACK.
+/// EmulatorMessage{sim_time_ns, pulse_drive}: a waveform played into `pin`
+/// (driven by this device): `first_level` at `at_ns` (at once when that is
+/// past), toggled after each of `widths_ns`, the level after the last held.
+/// At most 512 widths, or none of it plays.
+pub fn pulse_drive(at_ns: u64, pin: u8, first_level: bool, widths_ns: &[u32]) -> Vec<u8> {
+    let mut widths = vec![];
+    for w in widths_ns {
+        varint(&mut widths, u64::from(*w));
+    }
+    let mut p = vec![];
+    vf(&mut p, 1, pin as u64);
+    vf(&mut p, 2, first_level as u64);
+    ld(&mut p, 3, &widths);
+    let mut out = vec![];
+    vf(&mut out, 1, at_ns);
+    ld(&mut out, 14, &p);
+    out
+}
+
 pub fn i2c_reply(id: u64, data: Option<&[u8]>) -> Vec<u8> {
     let mut r = vec![];
     vf(&mut r, 1, id);
@@ -435,6 +467,7 @@ pub fn decode(buf: &[u8]) -> Option<Message> {
                 m.payload = Payload::I2sOut(pcm);
             }
             36 => m.payload = Payload::Dsi(dsi_event(b)?),
+            15 => m.payload = gpio_edges(b)?,
             43 => {
                 let f = fields(b)?;
                 let varint = |k: u32| f.iter().find(|x| x.0 == k).map_or(0, |x| x.1);
@@ -510,4 +543,38 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<(String, Vec<u8>)>> {
     let tl = u16::from_le_bytes([f[0], f[1]]) as usize;
     let topic = f.get(2..2 + tl).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "topic past the frame"))?;
     Ok(Some((String::from_utf8_lossy(topic).into_owned(), f[2 + tl..].to_vec())))
+}
+
+/// GpioEdges: its widths packed, as proto3 sends a repeated number, or one
+/// field each.
+fn gpio_edges(buf: &[u8]) -> Option<Payload> {
+    let (mut pin, mut first_level, mut widths_ns) = (0u8, false, vec![]);
+    for (n, v, b) in fields(buf)? {
+        match n {
+            1 => pin = v as u8,
+            2 => first_level = v != 0,
+            3 if b.is_empty() => widths_ns.push(v as u32),
+            3 => {
+                let mut i = 0;
+                while i < b.len() {
+                    let (mut w, mut shift) = (0u64, 0);
+                    loop {
+                        let byte = *b.get(i)?;
+                        i += 1;
+                        w |= u64::from(byte & 0x7F) << shift;
+                        shift += 7;
+                        if byte & 0x80 == 0 {
+                            break;
+                        }
+                        if shift > 63 {
+                            return None;
+                        }
+                    }
+                    widths_ns.push(w as u32);
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(Payload::GpioEdges { pin, first_level, widths_ns })
 }

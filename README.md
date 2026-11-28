@@ -58,7 +58,8 @@ kode-emu runs on esp-emu 1.3.0, which models the Kode Dot's screen (MIPI-DSI), i
 | Bluetooth (ESP32-C5) | 🟡 the C5's BLE comes up and advertises; nothing on your computer connects to it yet | a BLE peer through esp-emu's `--ble-hci` |
 | JPEG and PPA | 🟡 esp-emu has them; kode-emu's tests do not try them yet | |
 | USB port | ✅ esp-emu's USB-OTG, the firmware's own TinyUSB, in every binary (SD Reader and BadUSB from the store); kode-emu is the computer on the cable: disks, keyboards and mice | |
-| Infrared, the 32 kHz crystal, light sleep | ❌ | esp-emu ([esp-emulator#54](https://github.com/espressif/esp-emulator/issues/54)) |
+| Infrared (on the ESP32-C5) | 🟡 what an app sends is decoded in the window (NEC); a remote pointed at the Kode Dot is played into its receiver, which kodeOS does not arm yet | kodeOS's `ir_rx` |
+| The 32 kHz crystal, light sleep | ❌ | esp-emu ([esp-emulator#54](https://github.com/espressif/esp-emulator/issues/54)) |
 | NFC, 125 kHz RFID | ❌ absent, as on a board without them | |
 | Speed | 🟡 kodeOS boots and runs in real time on an Apple M-series Mac; heavy apps and smaller computers go slower, since each emulator runs on one core. Settings shows the speed | [esp-emulator#53](https://github.com/espressif/esp-emulator/issues/53) |
 

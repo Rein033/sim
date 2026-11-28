@@ -10,7 +10,7 @@ fn hex(b: &[u8]) -> String {
 #[test]
 fn a_registration_claims_pins_and_i2c_addresses() {
     let claims = vec![
-        Claim::Gpio { drive: (1 << 29) | (1 << 6) | (1 << 35), watch: 0 },
+        Claim::Gpio { drive: (1 << 29) | (1 << 6) | (1 << 35), watch: 0, edge: 0 },
         Claim::I2c { addr: 0x30, scl: 5, sda: 4 },
         Claim::I2c { addr: 0x20, scl: 5, sda: 4 },
     ];
@@ -151,4 +151,32 @@ fn a_usb_link_and_a_usb_result_are_read_back() {
     assert_eq!(m.payload, Payload::UsbResult { id: 7, status: UsbStatus::Ok, data: vec![0x12, 0x01], sent: 3 });
     let m = decode(&unhex("ea020408081002")).unwrap();
     assert_eq!(m.payload, Payload::UsbResult { id: 8, status: UsbStatus::Stall, data: vec![], sent: 0 });
+}
+
+#[test]
+fn a_gpio_claim_asks_for_a_pin_s_edges_in_runs() {
+    let claims = vec![Claim::Gpio { drive: 1 << 23, watch: 0, edge: 1 << 24 }];
+    assert_eq!(hex(&register("ir", &claims)), "22140801120269721a0c0a0a08808080042080808008");
+}
+
+#[test]
+fn a_waveform_is_played_into_a_pin_in_one_message() {
+    assert_eq!(
+        hex(&pulse_drive(0, 23, false, &[9_000_000, 4_500_000, 560_000])),
+        "08007211081710001a0bc0a8a504a0d49202809722"
+    );
+}
+
+#[test]
+fn a_pin_s_edges_are_read_back_packed_or_not() {
+    // GpioEdges{pin 24, first_level, widths 13000, 13000} at 1000 ns.
+    let packed =
+        [&[0x08, 0xe8, 0x07, 0x7a, 0x0a, 0x08, 0x18, 0x10, 0x01, 0x1a, 0x04][..], &[0xc8, 0x65, 0xc8, 0x65]].concat();
+    let unpacked =
+        [&[0x08, 0xe8, 0x07, 0x7a, 0x0a, 0x08, 0x18, 0x10, 0x01][..], &[0x18, 0xc8, 0x65, 0x18, 0xc8, 0x65]].concat();
+    for raw in [packed, unpacked] {
+        let m = decode(&raw).unwrap();
+        assert_eq!(m.sim_time_ns, 1000);
+        assert_eq!(m.payload, Payload::GpioEdges { pin: 24, first_level: true, widths_ns: vec![13_000, 13_000] });
+    }
 }

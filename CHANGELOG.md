@@ -11,6 +11,14 @@ the component kode-emu linked into a build for the emulator, is gone.
 
 ### Added
 
+- **The infrared, on the C5.** kode-emu reads the C5's emitters (IO24) over
+  its `--cosim-tcp` and decodes what an app sends as NEC, on the console
+  (`[kode-emu] IR out: ...`) and in the window's new **Infrared** card. The
+  card also plays a remote's NEC frame into the C5's receiver (IO23); kodeOS
+  does not hear it yet, as its `ir_rx` never asks the C5 to arm the receiver.
+- The cosim crate reads a pin's edges in runs (`GpioEdges`, a
+  `Claim::Gpio`'s `edge` pins) and plays a waveform into a pin
+  (`pulse_drive`).
 - **The console goes through kodeOS's USB serial port** when the computer is
   plugged in on the page. kode-emu's computer opens kodeOS's dock console (a
   CDC-ACM port) as a terminal does, and the console's input - the terminal's,

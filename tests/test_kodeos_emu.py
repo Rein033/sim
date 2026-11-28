@@ -435,3 +435,43 @@ async def test_with_the_computer_plugged_in_the_console_goes_through_kodeos_s_us
     finally:
         await k.stop()
 
+
+async def joined_and_ready(k):
+    """kode-emu joins its network for a C5 that knows none: the console is
+    that command's until it answers."""
+    await console_line(k, r"kaos\.radio joined 'kode-emu'", 90)
+    await console_ready(k)
+
+
+async def test_what_kodeos_sends_through_the_infrared_comes_back_decoded(exe, kodeos, tmp_path):
+    """The emitters are on the C5 (its own firmware's RMT, a 38 kHz carrier
+    on IO24): kode-emu reads them as a remote's receiver would, and says the
+    NEC frame kodeOS sent."""
+    k = await boot(exe, tmp_path, kodeos)
+    try:
+        await joined_and_ready(k)
+        await k.console_in("ir_send addr=4 cmd=8")
+        await console_line(k, r"\[kode-emu\] IR out: NEC addr=0x0004 cmd=0x0008", 30)
+        no_panic(k)
+    finally:
+        await k.stop()
+
+
+@pytest.mark.xfail(reason="kodeOS's ir_rx never asks the C5 to arm its receiver here (a C5 built with a log "
+                          "in kode_ir.c sees no KIR_REQ_ARM); esp-emu's C5 RMT takes the same frame on "
+                          "its own test app", strict=False)
+async def test_a_remote_pointed_at_the_kode_dot_is_heard_by_kodeos(exe, kodeos, tmp_path):
+    """A remote's NEC frame, played into the C5's receiver (IO23, as the
+    TSOP gives it), is what kodeOS says it heard."""
+    k = await boot(exe, tmp_path, kodeos)
+    try:
+        await joined_and_ready(k)
+        _, until = heard_from(k)
+        await k.console_in("ir_rx ms=8000")
+        for _ in range(3):
+            await asyncio.sleep(1)
+            await k.send_json({"ir": {"nec": {"addr": 0x00FF, "cmd": 0x40BF}}})
+        heard = await until(r"^>\|ir=rx", 20)
+        assert "nec=1 addr=0x00ff cmd=0x40bf symbols=34" in heard.lower(), heard
+    finally:
+        await k.stop()

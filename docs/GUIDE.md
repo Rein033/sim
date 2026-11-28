@@ -171,8 +171,27 @@ with a C5 that has joined nothing. The C5's own console goes to
 another C5 image (`merged-binary.bin` and `kode_c5.elf`).
 
 What the C5 does not have in esp-emu: its 32 kHz crystal (it says so at
-boot and runs on its internal clock), the infrared, and the Kode cloud's
-identity (a C5 that was never provisioned: "no identity in the C5").
+boot and runs on its internal clock) and the Kode cloud's identity (a C5
+that was never provisioned: "no identity in the C5").
+
+## The infrared
+
+The Kode Dot's infrared is its C5's: the C5's own firmware drives the
+emitters on its IO24 with RMT (a 38 kHz carrier) and reads a TSOP75338 on
+its IO23. kode-emu is what is in front of it, over the C5's own
+`--cosim-tcp`:
+
+- **What an app sends** (`ir_send addr=4 cmd=8` at kodeOS's console, or
+  an app's `kode_ir_send`) comes back as IO24's edges. kode-emu turns the
+  carrier back into marks and spaces, reads a NEC frame out of them as
+  kode-sdk's `knec.c` writes one, and says it on the console
+  (`[kode-emu] IR out: NEC addr=0x0004 cmd=0x0008`) and in the window's
+  **Infrared** card. A frame that is not NEC is said as its marks.
+- **A remote pointed at the Kode Dot**: the card's **Send** plays a NEC
+  frame into IO23, as the TSOP gives it (low through each mark). kodeOS
+  does not hear it yet: its `ir_rx` never asks the C5 to arm its receiver
+  here. esp-emu's own `ir_nec_rx` test app, built for the C5, decodes the
+  same frame.
 
 The clock is set as on a board: from the network, once kodeOS is on one.
 With no network (`--no-internet`, a review's), the clock stays unset and
@@ -414,7 +433,8 @@ stop talking, not the cable go.
 | microSD | ✓ esp-emu's SDMMC, a card image on the Mac kept across runs; "SD card in" on the page restarts with the slot changed |
 | ESP32-C5: WiFi, scans and joins, the vault | ✓ Kode's C5 firmware in a second esp-emu, over ESP-Hosted; one open network, `kode-emu`, joined for you the first time; `--forward` for inbound ports |
 | ESP32-C5: BLE | ~ it comes up and advertises; nothing on the Mac connects to it yet |
-| The C5's infrared, its 32 kHz crystal | ✗ |
+| The C5's infrared | ~ what an app sends is decoded; a remote's frames reach the receiver, which kodeOS's `ir_rx` does not arm yet (below) |
+| The C5's 32 kHz crystal | ✗ |
 | JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |
 | Light sleep | ✗ not in esp-emu 1.3.0 |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it and brings a magnet near; the chips answer in the scales the driver asked for (below) |
