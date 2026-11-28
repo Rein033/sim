@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::build::{idf, idf_env, BuildError};
 
 /// kode_slave_c5's release: the one kode-sdk pairs with esp_hosted 2.12.9.
-pub const C5_VERSION: &str = "v0.1.2";
+pub const C5_VERSION: &str = "v0.1.3";
 const C5_REPO: &str = "https://github.com/kodediy/kode_slave_c5.git";
 
 /// The network the C5 sees: esp-emu's soft AP, open, behind the Mac's
