@@ -164,6 +164,7 @@ async def test_a_page_that_fell_behind_still_learns_the_state(sim):
     live = await ws(sim)
     await live.send_str(json.dumps({"console_in": "flood 600"}))
     await next_json(live, lambda j: j.get("console") == "flooded", timeout=60)
+    await live.send_bytes(kd.encode(kd.BATTERY, bytes([80, 0])))     # off USB: the charger may cut it
     await live.send_str(json.dumps({"console_in": "poweroff"}))
     await next_json(live, lambda j: j.get("state") == "off")
     await next_json(stuck, lambda j: j.get("state") == "off", timeout=30)
@@ -384,6 +385,7 @@ async def test_the_charger_switching_the_board_off_powers_it_off(sim, fake_emu):
 async def test_power_off_then_button_relaunches(sim, fake_emu):
     a = await ws(sim)
     await next_json(a, lambda j: j.get("state") == "running")
+    await a.send_bytes(kd.encode(kd.BATTERY, bytes([80, 0])))        # off USB: the charger may cut it
     await a.send_str(json.dumps({"console_in": "poweroff"}))
     await next_json(a, lambda j: j.get("state") == "off")
     await a.send_bytes(kd.encode(kd.BUTTONS, bytes([kd.BTN_BOT])))
@@ -454,7 +456,7 @@ async def _frames(w, seconds):
 
 
 async def test_a_boot_clears_the_screen_on_every_page(sim):
-    """HELLO starts the screen dark, as the board's does: a page already
+    """A chip reset starts the screen dark, as the board's does: a page already
     there is sent the dark screen, as one that joins later is."""
     a = await ws(sim)
     whole = await next_frame(a, kd.FB_RECT)               # the picture, as it joins
@@ -466,37 +468,6 @@ async def test_a_boot_clears_the_screen_on_every_page(sim):
         if struct.unpack_from("<HHHH", p) == (0, 0, 410, 502):
             break
     assert not any(p[8:]), "the screen a boot starts with is dark"
-    await close(a)
-
-
-async def _booted_again(a, after):
-    """The firmware's next boot, as the bridge saw it: its HELLO answered."""
-    await _console_says(a, after)
-    await _console_starts(a, f"rx {kd.TIME} 8 ")
-
-
-async def test_a_reset_that_cuts_a_frame_short_does_not_hide_the_next_boot(sim):
-    """The page's reset lands mid-frame: the frame is never finished, and the
-    next boot's HELLO - which would just finish it - is still seen: the
-    bridge forgets the cut frame as it resets the chip."""
-    a = await ws(sim)
-    await _past_history(a)
-    await a.send_str(json.dumps({"console_in": "cut 17"}))
-    await _console_says(a, "cut")
-    await a.send_str(json.dumps({"power": "reset"}))
-    await _booted_again(a, "fake: reset")
-    await close(a)
-
-
-async def test_a_panic_s_reboot_after_a_cut_frame_is_seen(sim):
-    """A reboot nobody asked for (a panic) after half a screen frame: the
-    HELLO among the bytes the cut frame waits for starts the stream again."""
-    a = await ws(sim)
-    await _past_history(a)
-    await a.send_str(json.dumps({"console_in": "cut 500000"}))
-    await _console_says(a, "cut")
-    await a.send_str(json.dumps({"console_in": "reboot"}))
-    await _booted_again(a, "fake: reboot")
     await close(a)
 
 
@@ -626,7 +597,7 @@ async def test_sigterm_stops_a_review_and_its_emulator(exe, fake_emu, tmp_path, 
     (kodeos / "merged-binary.bin").write_bytes(b"\xe9kodeOS" + bytes(1000))
     (kodeos / "kodeos.elf").write_bytes(b"elf")
     app = tmp_path / "app.bin"
-    app.write_bytes(b"\xe9" + bytes(200) + b"kemu_rx" + bytes(256))
+    app.write_bytes(b"\xe9" + bytes(200) + bytes(256))
     scenario = tmp_path / "scenario.json"
     scenario.write_text(json.dumps({"steps": [{"wait": 60}], "timeout_s": 120}))
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -664,7 +635,8 @@ async def test_esp_emu_runs_as_a_kode_dot(sim, fake_emu, tmp_path):
     assert args[args.index("--firmware") + 1] == str(tmp_path / "m.bin")
     assert args[args.index("--elf") + 1] == str(tmp_path / "a.elf")
     assert args[args.index("--psram-size") + 1] == "32M"
-    for flag in ("--uart1-tcp", "--control-tcp", "--cosim-tcp"):
+    assert "--uart1-tcp" not in args, "nothing of kode-emu's own is linked in: no UART1 link"
+    for flag in ("--control-tcp", "--cosim-tcp"):
         assert args[args.index(flag) + 1].startswith("127.0.0.1:"), flag
     assert args[args.index("--sd") + 1] == f"{tmp_path / 'card.img'},slot=0"
     assert args[args.index("--hosted-reset-gpio") + 1] == "23"
@@ -708,7 +680,7 @@ async def test_the_c5_comes_up_unless_it_is_dead(exe, fake_emu, tmp_path):
         c5_log.unlink(missing_ok=True)
         sim = await start(exe, tmp_path, *args)
         try:
-            await sim.said(f"rx {kd.TIME} 8 ")
+            await sim.said("fake: reset")
             p4 = fake_emu.read_text().splitlines()[-1].split()
             assert ("--hosted" in p4) == alive, p4
             assert c5_log.exists() == alive
@@ -716,27 +688,15 @@ async def test_the_c5_comes_up_unless_it_is_dead(exe, fake_emu, tmp_path):
             sim.stop()
 
 
-async def test_a_board_image_s_console_is_esp_emu_s_stdin(exe, fake_emu, tmp_path, monkeypatch):
-    """A firmware built for the board has no kemu, so it never says HELLO:
-    what the page types reaches its USB-Serial/JTAG, esp-emu's stdin."""
-    monkeypatch.setenv("FAKE_BOARD_IMAGE", "1")
-    sim = await start(exe, tmp_path)
-    try:
-        a = await ws(sim)
-        await a.send_str(json.dumps({"console_in": "help"}))
-        await _console_says(a, "stdin: help", timeout=10)
-        await close(a)
-    finally:
-        sim.stop()
-
-
-async def test_after_every_hello_the_firmware_is_told_the_time(sim):
-    """The board's P4 keeps the wall clock in its RTC across resets, so the
-    bridge gives it the Mac's time after every HELLO."""
-    await sim.said(f"rx {kd.TIME} 8 ")
-    line = next(l for l in sim.printed() if l.startswith(f"rx {kd.TIME} 8 "))
-    unix_us = struct.unpack("<Q", bytes.fromhex(line.split()[3]))[0]
-    assert abs(unix_us / 1e6 - time.time()) < 5
+async def test_the_console_is_the_usb_serial_jtag_esp_emu_s_stdin(sim):
+    """The firmware is the board's: what the page types reaches its
+    USB-Serial/JTAG, esp-emu's stdin, a line longer than its 64-byte FIFO
+    included (esp-emulator#86)."""
+    a = await ws(sim)
+    line = "x" * 200
+    await a.send_str(json.dumps({"console_in": line}))
+    await _console_says(a, f"echo: {line}", timeout=10)
+    await close(a)
 
 
 # ---- the serial port -------------------------------------------------------------------
@@ -772,8 +732,8 @@ async def test_the_serial_port_carries_binary_whole(sim):
 
 async def test_run_announces_itself_and_install_finds_it(exe, fake_emu, tmp_path):
     """The note `kode-emu run` leaves while it runs: its page and its serial
-    port, which `kode-emu install` finds and installs over. It goes when
-    the simulator does."""
+    port. `kode-emu install` finds the page by it and puts the app in its
+    mailbox. The note goes when the simulator does."""
     sim = await start(exe, tmp_path)
     try:
         found = sim.note()
@@ -783,7 +743,8 @@ async def test_run_announces_itself_and_install_finds_it(exe, fake_emu, tmp_path
         r = await asyncio.to_thread(subprocess.run, [str(exe), "install", str(app)],
                                     env={**os.environ, "KODE_EMU_CACHE": str(sim.cache)},
                                     capture_output=True, text=True, timeout=60)
-        assert r.returncode == 0 and "installed" in r.stderr, r.stderr
+        assert r.returncode == 0 and "kodeOS adopts the app as it boots" in r.stderr, r.stderr
+        await sim.said("!N 4431 kaos.appmgr dev app 'app' v1 adopted from the mailbox")
     finally:
         sim.stop()
     assert sim.note() is None, "the note outlived the simulator"
@@ -799,8 +760,8 @@ async def test_an_app_uploaded_from_the_page_is_installed(sim):
         assert r.status == 200, await r.text()
         assert await r.json() == {"ok": True, "bytes": len(image)}
         await next_json(a, lambda j: str(j.get("console", "")).startswith(
-            f"[kode-emu] installed {len(image)} bytes"))
-        await _console_says(a, "I (629) app_init: Project name:     app")      # kodeOS boots it
+            f"[kode-emu] {len(image)} bytes into the mailbox"))
+        await _console_says(a, "I (629) app_init: Project name:     app")      # kodeOS adopts and boots it
         r = await s.post(f"{sim.url}api/install", data=b"not an app")
         assert r.status == 400
         assert (await r.json())["ok"] is False
@@ -814,7 +775,7 @@ async def test_a_mailbox_esp_emu_could_not_write_is_not_reset_into(exe, fake_emu
     sim = await start(exe, tmp_path)
     resets = lambda: sum("fake: reset" in l for l in sim.printed())     # noqa: E731
     try:
-        await sim.said(f"rx {kd.TIME} 8 ")                   # booted, its launch's reset done
+        await sim.said("fake: reset")                        # booted, its launch's reset done
         before = resets()
         async with aiohttp.ClientSession() as s:
             r = await s.post(f"{sim.url}api/mailbox", data=b"\xe9" + bytes(5000))
@@ -829,7 +790,7 @@ async def test_a_mailbox_esp_emu_could_not_write_is_not_reset_into(exe, fake_emu
 async def test_an_install_whose_page_left_still_holds_off_a_second(exe, fake_emu, tmp_path, monkeypatch):
     """The page that uploaded gave up waiting: the install goes on, and until
     it ends a second one is refused, not run beside it."""
-    monkeypatch.setenv("FAKE_INSTALL_SLOW", "2")
+    monkeypatch.setenv("FAKE_WRITE_REGION_SLOW", "2")
     sim = await start(exe, tmp_path)
     try:
         a = await ws(sim)
@@ -842,8 +803,7 @@ async def test_an_install_whose_page_left_still_holds_off_a_second(exe, fake_emu
                 r = await s.post(f"{sim.url}api/{api}", data=image)
                 assert r.status == 409, (api, await r.text())
                 assert "already under way" in (await r.json())["error"]
-        await next_json(a, lambda j: str(j.get("console", "")).startswith(
-            f"[kode-emu] installed {len(image)} bytes"), timeout=10)
+        await _console_says(a, "!N 4431 kaos.appmgr dev app 'app' v1 adopted from the mailbox", timeout=10)
         await close(a)
     finally:
         sim.stop()
@@ -872,20 +832,21 @@ async def test_a_mailbox_whose_page_left_is_still_finished_and_cleaned_up(exe, f
         sim.stop()
 
 
-async def test_an_upload_kodeos_refuses_says_why(exe, fake_emu, tmp_path, monkeypatch):
-    monkeypatch.setenv("FAKE_INSTALL_REFUSE", "1")
+async def test_an_upload_to_a_firmware_with_no_mailbox_says_why(exe, fake_emu, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_NO_MAILBOX", "1")
     sim = await start(exe, tmp_path)
     try:
         async with aiohttp.ClientSession() as s:
             r = await s.post(f"{sim.url}api/install", data=b"\xe9" + bytes(5000))
             assert r.status == 422
-            assert "code=5" in (await r.json())["error"]
+            assert "no app_pending partition" in (await r.json())["error"]
     finally:
         sim.stop()
 
 
 async def test_an_upload_to_a_kode_dot_that_is_off_is_refused(sim):
     a = await ws(sim)
+    await a.send_bytes(kd.encode(kd.BATTERY, bytes([80, 0])))        # off USB: the charger may cut it
     await a.send_str(json.dumps({"console_in": "poweroff"}))
     await next_json(a, lambda j: j.get("state") == "off")
     async with aiohttp.ClientSession() as s:
@@ -921,14 +882,14 @@ async def test_the_card_is_in_the_slot_and_the_page_s_switch_restarts_with_it(si
                 break
             await asyncio.sleep(0.1)
         assert _sd_of(fake_emu) == want
-        await _console_starts(a, f"rx {kd.TIME} 8 ", timeout=15)
+        await _console_says(a, "fake: reset", timeout=15)
     await close(a)
 
 
 async def test_no_sd_starts_with_the_slot_empty(exe, fake_emu, tmp_path):
     sim = await start(exe, tmp_path, "--no-sd")
     try:
-        await sim.said(f"rx {kd.TIME} 8 ")
+        await sim.said("fake: reset")
         assert _sd_of(fake_emu) is None
         a = await ws(sim)
         await next_json(a, lambda j: j.get("sd") is False)
@@ -978,20 +939,10 @@ async def test_no_internet_lets_nothing_out_but_dns(exe, fake_emu, tmp_path):
         sim.stop()
 
 
-async def test_the_page_s_stats_count_the_bytes_that_crossed_uart1(sim):
-    """api/stats: what crossed UART1 from the firmware, before the decoder -
-    the simulator's bottleneck, which a page's frames (unpacked) do not show."""
+async def test_the_page_s_stats_are_its_origin_s_only(sim):
     async with aiohttp.ClientSession() as s:
-        before = (await (await s.get(f"{sim.url}api/stats")).json())["uart_bytes"]
-        assert before > 0                                   # HELLO and the 2x2 square
-        a = await ws(sim)
-        await a.send_str(json.dumps({"console_in": "flood 1"}))
-        await next_json(a, lambda j: j.get("console") == "flooded")
-        after = (await (await s.get(f"{sim.url}api/stats")).json())["uart_bytes"]
-        assert after - before >= 410 * 502 * 2, (before, after)
         r = await s.get(f"{sim.url}api/stats", headers={"Origin": "https://evil.example"})
         assert r.status == 403
-        await close(a)
 
 
 async def test_run_of_what_is_not_a_project_says_so(exe, tmp_path):

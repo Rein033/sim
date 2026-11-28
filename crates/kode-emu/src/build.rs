@@ -1,23 +1,22 @@
-//! `kode-emu build`: an unchanged kode-sdk project, or kodeOS, built with
-//! kemu linked in.
+//! `kode-emu build`: an unchanged kode-sdk project, or kodeOS, built as for
+//! the board. The image the emulator runs is the one a Kode Dot runs:
+//! nothing is linked in for the emulator.
 //!
-//! The project is never touched: it is copied to a cache directory, and
-//! only the copy's top CMakeLists.txt gets one line - an include of
-//! firmware/kode_emu.cmake right before its project() call. With `board`
-//! nothing is included: the image a Kode Dot runs.
+//! The project is never touched: it is copied to a cache directory and
+//! built there.
 
 use std::path::{Path, PathBuf};
 
 /// Never copied, at the project's top only (a `main/build_info.c` is
 /// source): build output, and a project's own sdkconfig, which would win
-/// over every default - the emu overlay included. Nor deleted from the
+/// over every default. Nor deleted from the
 /// copy, so the build's own sdkconfig, managed_components and
 /// dependencies.lock are there for the next build, which then neither
 /// configures nor solves its dependencies again.
 pub const RSYNC_EXCLUDES: [&str; 7] =
     ["/build", "/build_*", "/managed_components", "/.git", "/sdkconfig", "/sdkconfig.old", "/dependencies.lock"];
 /// The files kode-emu writes into the copy itself, from the project's -
-/// kode-emu included, or pointed at a local kode-sdk - and only when their
+/// pointed at a local kode-sdk when `--sdk` names one - and only when their
 /// text changes: a new mtime on any of them and the build configures again.
 pub const REWRITTEN: [&str; 3] = ["CMakeLists.txt", "sdkconfig.defaults", "main/idf_component.yml"];
 /// What the configuration was last made from (see [`config_stamp`]), next
@@ -49,16 +48,6 @@ pub struct BuildResult {
     pub elf: PathBuf,
     /// The app image alone: what an install takes.
     pub app_bin: Option<PathBuf>,
-}
-
-/// firmware/kode_emu.cmake in the checkout this binary was built from (as
-/// web/ is), or `$KODE_EMU_FIRMWARE`/kode_emu.cmake.
-pub fn kode_emu_cmake() -> PathBuf {
-    let dir = match std::env::var_os("KODE_EMU_FIRMWARE") {
-        Some(p) if !p.is_empty() => PathBuf::from(p),
-        _ => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../firmware")),
-    };
-    resolve(&dir).join("kode_emu.cmake")
 }
 
 /// ESP-IDF's environment, sourced before each idf.py: what Espressif's
@@ -104,18 +93,18 @@ fn write_if_changed(p: &Path, text: &[u8]) -> Result<(), BuildError> {
 }
 
 /// What a configuration is made from, hashed: the project's
-/// sdkconfig.defaults* (as the copy `src` has them), the emu overlay unless
-/// for the board, the kode-sdk it was pointed at, and the board's own
+/// sdkconfig.defaults* (as the copy `src` has them), the kode-sdk it was
+/// pointed at, and the board's own
 /// settings, kbsp's sdkconfig.board (kode-sdk 0.1.5 on), wherever this
 /// project takes its kode-sdk from - the one it was pointed at, its own
 /// (`sdk/`, kodeOS's submodule), or the one its idf_component.yml pins for
 /// the component manager to fetch. When it changes, the sdkconfig made from
 /// it before goes: ESP-IDF keeps a value a sdkconfig already has, whatever
 /// the defaults now say.
-pub fn config_stamp(src: &Path, sdk: Option<&Path>, board: bool) -> String {
+pub fn config_stamp(src: &Path, sdk: Option<&Path>) -> String {
     use sha1::{Digest, Sha1};
     let mut h = Sha1::new();
-    h.update(format!("board={board}\nsdk={}\n", sdk.map(|s| s.display().to_string()).unwrap_or_default()));
+    h.update(format!("sdk={}\n", sdk.map(|s| s.display().to_string()).unwrap_or_default()));
     let mut defaults: Vec<PathBuf> = std::fs::read_dir(src)
         .into_iter()
         .flatten()
@@ -124,12 +113,11 @@ pub fn config_stamp(src: &Path, sdk: Option<&Path>, board: bool) -> String {
         .filter(|p| p.is_file() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("sdkconfig.defaults")))
         .collect();
     defaults.sort();
-    let overlay = (!board).then(|| kode_emu_cmake().with_file_name("sdkconfig.emu"));
     let kbsp = "components/kbsp/sdkconfig.board";
     let board_settings =
         [sdk.map(|s| s.join(kbsp)), Some(src.join("sdk").join(kbsp)), Some(src.join("main").join("idf_component.yml"))];
     let board_settings = board_settings.into_iter().flatten().filter(|p| p.is_file());
-    for f in defaults.iter().cloned().chain(overlay).chain(board_settings) {
+    for f in defaults.iter().cloned().chain(board_settings) {
         let body = std::fs::read(&f).unwrap_or_default();
         h.update(format!("{}\n{}\n", f.file_name().unwrap_or_default().to_string_lossy(), body.len()));
         h.update(&body);
@@ -183,38 +171,16 @@ fn write(p: &Path, text: &str) -> Result<(), BuildError> {
     std::fs::write(p, text).map_err(|e| BuildError(format!("{}: {e}", p.display())))
 }
 
-/// The text of `cmakelists` with `cmake` included before its project():
-/// the first line that starts with it, not one indented or commented out.
-pub fn inject_with(cmakelists: &Path, cmake: &Path) -> Result<String, BuildError> {
-    let text = read(cmakelists)?;
-    let lines: Vec<&str> = text.lines().collect();
-    let Some(i) = lines.iter().position(|l| l.starts_with("project(")) else {
-        return Err(BuildError(format!(
-            "{}: no top-level project() call to put kode-emu in front of",
-            cmakelists.display()
-        )));
-    };
-    let include = format!("include(\"{}\")", cmake.display());
-    let mut out: Vec<&str> = lines[..i].to_vec();
-    out.push(&include);
-    out.extend_from_slice(&lines[i..]);
-    Ok(out.join("\n") + "\n")
-}
-
-pub fn inject(cmakelists: &Path) -> Result<String, BuildError> {
-    inject_with(cmakelists, &kode_emu_cmake())
-}
-
 /// The project's place in `cache`: its name and the first 8 hex digits of
 /// the SHA-1 of its resolved path, as kode-emu has always named it, so
 /// the builds made before are found.
-pub fn work_dir(cache: &Path, project: &Path, board: bool) -> PathBuf {
+pub fn work_dir(cache: &Path, project: &Path) -> PathBuf {
     use sha1::{Digest, Sha1};
     let project = resolve(project);
     let digest = Sha1::digest(project.to_string_lossy().as_bytes());
     let tag: String = digest.iter().take(4).map(|b| format!("{b:02x}")).collect();
     let name = project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    cache.join(format!("{name}-{tag}{}", if board { "-board" } else { "" }))
+    cache.join(format!("{name}-{tag}"))
 }
 
 /// The work dir's lock, if no other build holds it: one build at a time
@@ -254,19 +220,18 @@ fn lock_work(work: &Path, project: &Path) -> Result<std::fs::File, BuildError> {
     Ok(file)
 }
 
-/// The project's copy, ready to build: kode-emu included, and the
-/// sdkconfig of the last build kept only while what it was made from - the
-/// project's defaults, the emu overlay, the kode-sdk - is unchanged. What
-/// did not change keeps its mtime, so a build of an unchanged project
-/// neither configures nor solves its dependencies again. With `board`, as
-/// for the board: kemu left out, the image a Kode Dot runs.
-pub fn prepare(cache: &Path, project: &Path, sdk: Option<&Path>, board: bool) -> Result<PathBuf, BuildError> {
+/// The project's copy, ready to build, with the sdkconfig of the last build
+/// kept only while what it was made from - the project's defaults, the
+/// kode-sdk - is unchanged. What did not change keeps its mtime, so a build
+/// of an unchanged project neither configures nor solves its dependencies
+/// again.
+pub fn prepare(cache: &Path, project: &Path, sdk: Option<&Path>) -> Result<PathBuf, BuildError> {
     let project = resolve(project);
     let top = project.join("CMakeLists.txt");
     if !top.exists() {
         return Err(BuildError(format!("{}: not found - is {} an ESP-IDF project?", top.display(), project.display())));
     }
-    let work = work_dir(cache, &project, board);
+    let work = work_dir(cache, &project);
     let src = work.join("src");
     std::fs::create_dir_all(&src).map_err(|e| BuildError(format!("could not make {}: {e}", src.display())))?;
     let mut rsync = std::process::Command::new("rsync");
@@ -286,9 +251,6 @@ pub fn prepare(cache: &Path, project: &Path, sdk: Option<&Path>, board: bool) ->
             continue;
         }
         let mut text = std::fs::read(&from).map_err(|e| BuildError(format!("{}: {e}", from.display())))?;
-        if name == "CMakeLists.txt" && !board {
-            text = inject(&from)?.into_bytes();
-        }
         if let Some(sdk) = &sdk {
             text = local_sdk(name, &String::from_utf8_lossy(&text), sdk).into_bytes();
         }
@@ -323,7 +285,7 @@ pub fn prepare(cache: &Path, project: &Path, sdk: Option<&Path>, board: bool) ->
         resolve()?;
         write(&deps_file, &deps)?;
     }
-    let stamp = config_stamp(&src, sdk.as_deref(), board);
+    let stamp = config_stamp(&src, sdk.as_deref());
     let stamp_file = work.join(CONFIG_STAMP);
     if std::fs::read_to_string(&stamp_file).ok().as_deref() != Some(stamp.as_str()) {
         for stale in ["sdkconfig", "sdkconfig.old"] {
@@ -390,12 +352,12 @@ fn drop_build_made_elsewhere(src: &Path, out: &Path) {
 
 /// Build `project` in kode-emu's cache: `idf.py build merge-bin`, once
 /// more when a kode-sdk example has just fetched its kbsp.
-pub fn build(project: &Path, sdk: Option<&Path>, board: bool) -> Result<BuildResult, BuildError> {
+pub fn build(project: &Path, sdk: Option<&Path>) -> Result<BuildResult, BuildError> {
     let project = resolve(project);
     let env = idf_env()?;
     let cache = crate::emu::cache_dir();
-    let _lock = lock_work(&work_dir(&cache, &project, board), &project)?;
-    let src = prepare(&cache, &project, sdk, board)?;
+    let _lock = lock_work(&work_dir(&cache, &project), &project)?;
+    let src = prepare(&cache, &project, sdk)?;
     let work = src.parent().unwrap().to_path_buf();
     let out = work.join("out");
     drop_build_made_elsewhere(&src, &out);
@@ -433,9 +395,9 @@ pub fn build(project: &Path, sdk: Option<&Path>, board: bool) -> Result<BuildRes
 
 /// A build as the commands start one: said on the terminal, and its
 /// failure said there too, with the exit code it means.
-pub fn built(project: &Path, sdk: Option<&Path>, board: bool) -> Result<BuildResult, i32> {
+pub fn built(project: &Path, sdk: Option<&Path>) -> Result<BuildResult, i32> {
     eprintln!("kode-emu: building {} ...", project.display());
-    match build(project, sdk, board) {
+    match build(project, sdk) {
         Ok(fw) => {
             eprintln!("kode-emu: built {}", fw.merged_bin.display());
             Ok(fw)
@@ -448,8 +410,8 @@ pub fn built(project: &Path, sdk: Option<&Path>, board: bool) -> Result<BuildRes
 }
 
 /// `kode-emu build`; with `json`, what it built on stdout too (see [`paths_json`]).
-pub fn command(project: &Path, sdk: Option<&Path>, board: bool, json: bool) -> i32 {
-    match built(project, sdk, board) {
+pub fn command(project: &Path, sdk: Option<&Path>, json: bool) -> i32 {
+    match built(project, sdk) {
         Ok(fw) => {
             if let Some(app) = &fw.app_bin {
                 eprintln!(
@@ -689,14 +651,6 @@ endif()
         assert!(free, "and goes once the first is done");
     }
 
-    fn cmake() -> PathBuf {
-        PathBuf::from("/kode-emu/firmware/kode_emu.cmake")
-    }
-
-    fn include() -> String {
-        format!("include(\"{}\")", cmake().display())
-    }
-
     #[test]
     fn what_was_built_is_one_line_of_json() {
         let fw = BuildResult {
@@ -711,48 +665,6 @@ endif()
         assert!(!paths_json(&fw).contains('\n'));
         let j: serde_json::Value = serde_json::from_str(&paths_json(&BuildResult { app_bin: None, ..fw })).unwrap();
         assert!(j["app_bin"].is_null());
-    }
-
-    #[test]
-    fn inject_before_project() {
-        let t = Tmp::new("inject");
-        let f = t.0.join("CMakeLists.txt");
-        fs::write(&f, BUTTONS_LED).unwrap();
-        let text = inject_with(&f, &cmake()).unwrap();
-        let lines: Vec<&str> = text.lines().collect();
-        let i = lines.iter().position(|l| *l == "project(buttons_led)").unwrap();
-        assert_eq!(lines[i - 1], include());
-        assert_eq!(lines[i - 2], "include($ENV{IDF_PATH}/tools/cmake/project.cmake)");
-        assert!(text.ends_with("endif()\n"));
-    }
-
-    #[test]
-    fn inject_ignores_indented_and_commented_project() {
-        let t = Tmp::new("inject");
-        let f = t.0.join("CMakeLists.txt");
-        fs::write(&f, format!("# project(nope)\nif(X)\n  project(inner)\nendif()\n{BUTTONS_LED}")).unwrap();
-        let text = inject_with(&f, &cmake()).unwrap();
-        let lines: Vec<&str> = text.lines().collect();
-        let i = lines.iter().position(|l| *l == "project(buttons_led)").unwrap();
-        assert!(lines[i - 1].starts_with("include("));
-        assert_eq!(lines.iter().filter(|l| **l == include()).count(), 1);
-    }
-
-    #[test]
-    fn inject_no_project_says_which_file() {
-        let t = Tmp::new("inject");
-        let f = t.0.join("CMakeLists.txt");
-        fs::write(&f, "cmake_minimum_required(VERSION 3.22)\n").unwrap();
-        let e = inject_with(&f, &cmake()).unwrap_err();
-        assert!(e.0.contains(&f.display().to_string()), "{e}");
-        assert!(e.0.contains("project()"), "{e}");
-    }
-
-    #[test]
-    fn the_injected_file_is_the_checkout_s() {
-        let c = kode_emu_cmake();
-        assert!(c.is_absolute() && c.ends_with("firmware/kode_emu.cmake") && c.exists(), "{}", c.display());
-        assert!(!c.to_string_lossy().contains(".."), "{}", c.display());
     }
 
     #[test]
@@ -781,8 +693,7 @@ endif()
         // hashlib.sha1(b"/projects/kode-sdk/examples/buttons_led")
         let p = Path::new("/projects/kode-sdk/examples/buttons_led");
         let cache = Path::new("/c");
-        assert_eq!(work_dir(cache, p, false), Path::new("/c/buttons_led-4eb7d4a0"));
-        assert_eq!(work_dir(cache, p, true), Path::new("/c/buttons_led-4eb7d4a0-board"));
+        assert_eq!(work_dir(cache, p), Path::new("/c/buttons_led-4eb7d4a0"));
     }
 
     fn rsync_ok() -> bool {
@@ -801,16 +712,16 @@ endif()
         fs::write(proj.join("CMakeLists.txt"), BUTTONS_LED).unwrap();
         fs::write(proj.join("sdkconfig"), "CONFIG_FROM_THE_PROJECT=y\n").unwrap();
         fs::write(proj.join("build").join("x.o"), "").unwrap();
-        let src = prepare(&cache, &proj, None, false).unwrap();
-        assert_eq!(src, work_dir(&cache, &proj, false).join("src"));
+        let src = prepare(&cache, &proj, None).unwrap();
+        assert_eq!(src, work_dir(&cache, &proj).join("src"));
         assert!(!src.join("sdkconfig").exists());
         assert!(!src.join("build").exists(), "build output is not copied");
         fs::write(src.join("sdkconfig"), "CONFIG_FROM_THE_LAST_BUILD=y\n").unwrap();
         fs::write(src.join("sdkconfig.old"), "x\n").unwrap();
         fs::write(proj.join("sdkconfig.defaults"), "CONFIG_A=y\n").unwrap();
-        let src = prepare(&cache, &proj, None, false).unwrap();
+        let src = prepare(&cache, &proj, None).unwrap();
         assert!(!src.join("sdkconfig").exists() && !src.join("sdkconfig.old").exists());
-        assert!(fs::read_to_string(src.join("CMakeLists.txt")).unwrap().contains("kode_emu.cmake"));
+        assert_eq!(fs::read_to_string(src.join("CMakeLists.txt")).unwrap(), BUTTONS_LED, "copied as it is");
         assert_eq!(fs::read_to_string(proj.join("CMakeLists.txt")).unwrap(), BUTTONS_LED, "the project is untouched");
     }
 
@@ -847,7 +758,7 @@ endif()
         ] {
             fs::write(proj.join(f), "x").unwrap();
         }
-        let src = prepare(&t.0.join("cache"), &proj, None, false).unwrap();
+        let src = prepare(&t.0.join("cache"), &proj, None).unwrap();
         for gone in ["build", "build_p4", "managed_components", "sdkconfig", "sdkconfig.old"] {
             assert!(!src.join(gone).exists(), "{gone} is copied");
         }
@@ -885,7 +796,7 @@ endif()
         fs::write(proj.join("sdkconfig.defaults"), "CONFIG_A=managed_components/kodediy__kbsp/x\n").unwrap();
         fs::write(proj.join("main").join("idf_component.yml"), "dependencies:\n  kodediy/kbsp:\n    git: x\n").unwrap();
         let sdk = Some(Path::new("/sdk"));
-        let src = prepare(&cache, &proj, sdk, false).unwrap();
+        let src = prepare(&cache, &proj, sdk).unwrap();
         // What the build made there: its configuration and its solved dependencies.
         fs::write(src.join("sdkconfig"), "CONFIG_FROM_THE_LAST_BUILD=y\n").unwrap();
         fs::write(src.join("dependencies.lock"), "solved\n").unwrap();
@@ -894,12 +805,11 @@ endif()
             age(&src.join(f));
         }
         let before: Vec<_> = watched.iter().map(|f| mtime(&src.join(f))).collect();
-        let src = prepare(&cache, &proj, sdk, false).unwrap();
+        let src = prepare(&cache, &proj, sdk).unwrap();
         let after: Vec<_> = watched.iter().map(|f| mtime(&src.join(f))).collect();
         assert_eq!(before, after, "rewritten although nothing changed");
         assert_eq!(fs::read_to_string(src.join("sdkconfig")).unwrap(), "CONFIG_FROM_THE_LAST_BUILD=y\n");
         assert_eq!(fs::read_to_string(src.join("dependencies.lock")).unwrap(), "solved\n");
-        assert!(fs::read_to_string(src.join("CMakeLists.txt")).unwrap().contains("kode_emu.cmake"));
         assert!(fs::read_to_string(src.join("main/idf_component.yml")).unwrap().contains("override_path: /sdk"));
     }
 
@@ -916,15 +826,15 @@ endif()
         fs::create_dir_all(proj.join("main")).unwrap();
         fs::write(proj.join("CMakeLists.txt"), BUTTONS_LED).unwrap();
         fs::write(proj.join("sdkconfig.defaults"), "CONFIG_KODE_TEST_DOT=n\n").unwrap();
-        let src = prepare(&cache, &proj, None, false).unwrap();
-        let out = work_dir(&cache, &proj, false).join("out");
+        let src = prepare(&cache, &proj, None).unwrap();
+        let out = work_dir(&cache, &proj).join("out");
         fs::create_dir_all(&out).unwrap();
         fs::write(src.join("dependencies.lock"), "solved without the camera\n").unwrap();
         fs::write(out.join("CMakeCache.txt"), "configured\n").unwrap();
-        prepare(&cache, &proj, None, false).unwrap();
+        prepare(&cache, &proj, None).unwrap();
         assert!(src.join("dependencies.lock").exists() && out.join("CMakeCache.txt").exists(), "nothing changed");
         fs::write(proj.join("sdkconfig.defaults"), "CONFIG_KODE_TEST_DOT=y\n").unwrap();
-        prepare(&cache, &proj, None, false).unwrap();
+        prepare(&cache, &proj, None).unwrap();
         assert!(!src.join("dependencies.lock").exists(), "solved for the old configuration");
         assert!(!out.join("CMakeCache.txt").exists(), "configured for the old configuration");
     }
@@ -944,14 +854,14 @@ endif()
             fs::create_dir_all(sdk.join("components").join(c)).unwrap();
             fs::write(sdk.join("components").join(c).join("idf_component.yml"), "version: 0.1.0\n").unwrap();
         }
-        let src = prepare(&cache, &proj, Some(&sdk), false).unwrap();
+        let src = prepare(&cache, &proj, Some(&sdk)).unwrap();
         fs::write(src.join("dependencies.lock"), "solved against rfal\n").unwrap();
-        prepare(&cache, &proj, Some(&sdk), false).unwrap();
+        prepare(&cache, &proj, Some(&sdk)).unwrap();
         assert!(src.join("dependencies.lock").exists(), "the same kode-sdk: kept");
         // A kode-sdk pulled in the same place: rfal gone, kdrv a version on.
         fs::remove_dir_all(sdk.join("components").join("rfal")).unwrap();
         fs::write(sdk.join("components").join("kdrv").join("idf_component.yml"), "version: 0.1.1\n").unwrap();
-        prepare(&cache, &proj, Some(&sdk), false).unwrap();
+        prepare(&cache, &proj, Some(&sdk)).unwrap();
         assert!(!src.join("dependencies.lock").exists(), "solved against a kode-sdk that is not there any more");
     }
 
@@ -967,7 +877,7 @@ endif()
         fs::write(proj.join("CMakeLists.txt"), BUTTONS_LED).unwrap();
         fs::write(proj.join("sdkconfig.defaults"), "CONFIG_A=y\n").unwrap();
         let again = |sdk: Option<&Path>| {
-            let src = prepare(&cache, &proj, sdk, false).unwrap();
+            let src = prepare(&cache, &proj, sdk).unwrap();
             let had = src.join("sdkconfig").exists();
             fs::write(src.join("sdkconfig"), "CONFIG_FROM_THE_LAST_BUILD=y\n").unwrap();
             had
@@ -983,20 +893,7 @@ endif()
         assert!(again(Some(Path::new("/sdk"))));
         fs::remove_file(proj.join("sdkconfig.defaults.esp32p4")).unwrap();
         assert!(!again(Some(Path::new("/sdk"))), "one gone");
-        assert!(
-            !work_dir(&cache, &proj, false).join("src/sdkconfig.defaults.esp32p4").exists(),
-            "gone from the copy too"
-        );
-    }
-
-    #[test]
-    fn the_stamp_tells_the_board_s_and_the_simulator_s_configurations_apart() {
-        let t = Tmp::new("stamp");
-        fs::write(t.0.join("sdkconfig.defaults"), "CONFIG_A=y\n").unwrap();
-        let emu = config_stamp(&t.0, None, false);
-        assert_ne!(emu, config_stamp(&t.0, None, true));
-        assert_ne!(emu, config_stamp(&t.0, Some(Path::new("/sdk")), false));
-        assert_eq!(emu, config_stamp(&t.0, None, false));
+        assert!(!work_dir(&cache, &proj).join("src/sdkconfig.defaults.esp32p4").exists(), "gone from the copy too");
     }
 
     #[test]
@@ -1006,31 +903,31 @@ endif()
         // sdkconfig made before it changed must not be kept.
         let t = Tmp::new("stamp-board");
         fs::write(t.0.join("sdkconfig.defaults"), "CONFIG_A=y\n").unwrap();
-        let before = config_stamp(&t.0, None, false);
+        let before = config_stamp(&t.0, None);
 
         // In the project's own kode-sdk (kodeOS's submodule).
         let own = t.0.join("sdk/components/kbsp");
         fs::create_dir_all(&own).unwrap();
         fs::write(own.join("sdkconfig.board"), "CONFIG_BT_NIMBLE_MAX_CCCDS=21\n").unwrap();
-        let with_own = config_stamp(&t.0, None, false);
+        let with_own = config_stamp(&t.0, None);
         assert_ne!(before, with_own);
         fs::write(own.join("sdkconfig.board"), "CONFIG_BT_NIMBLE_MAX_CCCDS=30\n").unwrap();
-        assert_ne!(with_own, config_stamp(&t.0, None, false), "the submodule moved on");
+        assert_ne!(with_own, config_stamp(&t.0, None), "the submodule moved on");
 
         // In the kode-sdk the build was pointed at (--sdk).
         let sdk = t.0.join("elsewhere");
         fs::create_dir_all(sdk.join("components/kbsp")).unwrap();
         fs::write(sdk.join("components/kbsp/sdkconfig.board"), "CONFIG_B=1\n").unwrap();
-        let pointed = config_stamp(&t.0, Some(&sdk), false);
+        let pointed = config_stamp(&t.0, Some(&sdk));
         fs::write(sdk.join("components/kbsp/sdkconfig.board"), "CONFIG_B=2\n").unwrap();
-        assert_ne!(pointed, config_stamp(&t.0, Some(&sdk), false), "the --sdk checkout was pulled");
+        assert_ne!(pointed, config_stamp(&t.0, Some(&sdk)), "the --sdk checkout was pulled");
 
         // Fetched by the component manager: the pin says which one.
         fs::create_dir_all(t.0.join("main")).unwrap();
         fs::write(t.0.join("main/idf_component.yml"), "version: v0.1.4\n").unwrap();
-        let pinned = config_stamp(&t.0, None, false);
+        let pinned = config_stamp(&t.0, None);
         fs::write(t.0.join("main/idf_component.yml"), "version: v0.1.5\n").unwrap();
-        assert_ne!(pinned, config_stamp(&t.0, None, false), "the project pins another kode-sdk");
+        assert_ne!(pinned, config_stamp(&t.0, None), "the project pins another kode-sdk");
     }
 
     #[test]
@@ -1043,16 +940,16 @@ endif()
         let proj = t.0.join("app");
         fs::create_dir_all(&proj).unwrap();
         fs::write(proj.join("CMakeLists.txt"), BUTTONS_LED).unwrap();
-        let src = prepare(&cache, &proj, None, false).unwrap();
+        let src = prepare(&cache, &proj, None).unwrap();
         assert!(!src.join("dependencies.lock").exists());
         fs::write(src.join("dependencies.lock"), "the build's\n").unwrap();
-        prepare(&cache, &proj, None, false).unwrap();
+        prepare(&cache, &proj, None).unwrap();
         assert_eq!(fs::read_to_string(src.join("dependencies.lock")).unwrap(), "the build's\n");
         fs::write(proj.join("dependencies.lock"), "the project's\n").unwrap();
-        prepare(&cache, &proj, None, false).unwrap();
+        prepare(&cache, &proj, None).unwrap();
         assert_eq!(fs::read_to_string(src.join("dependencies.lock")).unwrap(), "the project's\n");
         fs::write(src.join("dependencies.lock"), "solved again by the build\n").unwrap();
-        prepare(&cache, &proj, None, false).unwrap();
+        prepare(&cache, &proj, None).unwrap();
         assert_eq!(
             fs::read_to_string(src.join("dependencies.lock")).unwrap(),
             "solved again by the build\n",
@@ -1061,7 +958,7 @@ endif()
     }
 
     #[test]
-    fn prepare_for_the_board_includes_nothing() {
+    fn prepare_includes_nothing_in_the_project() {
         if !rsync_ok() {
             return;
         }
@@ -1069,15 +966,15 @@ endif()
         let proj = t.0.join("app");
         fs::create_dir_all(&proj).unwrap();
         fs::write(proj.join("CMakeLists.txt"), BUTTONS_LED).unwrap();
-        let src = prepare(&t.0.join("cache"), &proj, None, true).unwrap();
-        assert!(src.starts_with(work_dir(&t.0.join("cache"), &proj, true)));
+        let src = prepare(&t.0.join("cache"), &proj, None).unwrap();
+        assert!(src.starts_with(work_dir(&t.0.join("cache"), &proj)));
         assert_eq!(fs::read_to_string(src.join("CMakeLists.txt")).unwrap(), BUTTONS_LED);
     }
 
     #[test]
     fn prepare_of_what_is_not_a_project_says_so() {
         let t = Tmp::new("prepare");
-        let e = prepare(&t.0.join("cache"), &t.0, None, false).unwrap_err();
+        let e = prepare(&t.0.join("cache"), &t.0, None).unwrap_err();
         assert!(e.0.contains("not found - is") && e.0.contains("an ESP-IDF project?"), "{e}");
     }
 
@@ -1096,10 +993,9 @@ endif()
         .unwrap();
         fs::write(proj.join("sdkconfig.defaults"), "CONFIG_A=managed_components/kodediy__kbsp/x\n").unwrap();
         fs::write(proj.join("main").join("idf_component.yml"), "dependencies:\n  kodediy/kbsp:\n    git: x\n").unwrap();
-        let src = prepare(&t.0.join("cache"), &proj, Some(Path::new("/sdk")), false).unwrap();
+        let src = prepare(&t.0.join("cache"), &proj, Some(Path::new("/sdk"))).unwrap();
         let top = fs::read_to_string(src.join("CMakeLists.txt")).unwrap();
         assert!(top.starts_with("set(X /sdk/components/kbsp/kbsp.cmake)\n"), "{top}");
-        assert!(top.contains("kode_emu.cmake"));
         let defaults = fs::read_to_string(src.join("sdkconfig.defaults")).unwrap();
         assert_eq!(defaults, "CONFIG_A=/sdk/components/kbsp/x\n");
         let manifest = fs::read_to_string(src.join("main").join("idf_component.yml")).unwrap();

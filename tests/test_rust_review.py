@@ -13,7 +13,7 @@ import zlib
 
 import pytest
 
-APP = b"\xe9" + bytes(200) + b"kemu_rx" + bytes(range(256)) * 20     # an app built for the simulator
+APP = b"\xe9" + bytes(200) + bytes(range(256)) * 20     # an app image
 
 
 @pytest.fixture
@@ -121,14 +121,11 @@ def test_a_scenario_that_takes_too_long_fails_in_time(exe, setup):
     assert next(c["detail"] for c in v["checks"] if c["name"] == "in_time") == "the scenario took more than 4s"
 
 
-def test_what_is_not_an_app_for_the_simulator_is_not_reviewed(exe, setup):
+def test_what_is_not_an_app_is_not_reviewed(exe, setup):
     tmp, kodeos, app = setup
     app.write_bytes(b"not an app at all")
     rc, v, _, err = run(exe, tmp, kodeos, app, {})
     assert (rc, v) == (2, None) and "not an ESP-IDF app image" in err
-    app.write_bytes(b"\xe9" + bytes(4000))                  # an ESP-IDF image, but built for the board
-    rc, _, _, err = run(exe, tmp, kodeos, app, {})
-    assert rc == 2 and "built for the board" in err
 
 
 def test_a_scenario_it_does_not_understand_is_not_played(exe, setup):

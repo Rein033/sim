@@ -4,6 +4,38 @@ What changes from one kode-emu release to the next. The versions follow
 [SemVer](https://semver.org): until 1.0 a minor release (0.2, 0.3…) may
 change how kode-emu is used, and says so here.
 
+## [Unreleased]
+
+One build: the image a Kode Dot runs is the one the emulator runs. kemu,
+the component kode-emu linked into a build for the emulator, is gone.
+
+### Changed
+
+- **`kode-emu build` builds as for the board, always.** Nothing is linked
+  in for the emulator, so what it makes is what you flash on a Kode Dot.
+  `--board` is accepted and does nothing, so older scripts run.
+- **The console is the firmware's USB-Serial/JTAG**, through esp-emu's stdin
+  and stdout, as the USB-C port's serial port is on the board. esp-emu drops
+  what does not fit in its 64-byte receive FIFO (esp-emulator#86), so
+  kode-emu hands the console's input on 64 bytes at a time, 2 ms of
+  the Kode Dot's own time apart (some 14 KB a second).
+- **kode-emu joins its network for a blank C5 only between transfers.** Its
+  `wifi_join` waits for a `file_put` under way on the console to end, instead
+  of landing in its raw bytes.
+- **`kode-emu install` goes through the mailbox**, as an Arduino upload does:
+  the app into app_pending, a reset, and kodeOS adopts it as it boots. The
+  page's install and `kode-emu review` do the same. `--mailbox` is accepted
+  and does nothing.
+- **The clock is set from the network**, as on a board. With no network
+  (`--no-internet`, a review's) it stays unset and kodeOS asks for the time.
+- `kode-emu review` takes an app built for the board, since every app is.
+
+### Removed
+
+- kemu (`firmware/`): its console over UART1, its RTC time, its frames
+  (HELLO, FB_PACKED, CONSOLE_IN, TIME) and its C tests. esp-emu no longer
+  bridges UART1 for kode-emu, so an app has both expansion UARTs.
+
 ## [0.4.0] - 2026-11-28
 
 kode-sim is now **kode-emu**: it runs the Kode Dot's own firmware,

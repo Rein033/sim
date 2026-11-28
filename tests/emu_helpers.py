@@ -22,11 +22,10 @@ import kd
 from sim import env, open_serial, serial_write, start
 
 
-def firmware(exe, project: Path, sdk: Path | None = None, board: bool = False) -> dict:
+def firmware(exe, project: Path, sdk: Path | None = None) -> dict:
     """`kode-emu build` of @project: {"merged_bin", "elf", "app_bin"} as Paths.
     In kode-emu's own cache, so a project is built once for every test."""
-    argv = [str(exe), "build", "--json", *(["--sdk", str(sdk)] if sdk else []), *(["--board"] if board else []),
-            str(project)]
+    argv = [str(exe), "build", "--json", *(["--sdk", str(sdk)] if sdk else []), str(project)]
     e = {k: v for k, v in os.environ.items() if k != "KODE_EMU_CACHE"}
     r = subprocess.run(argv, env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     assert r.returncode == 0, r.stderr[-4000:]
@@ -109,10 +108,6 @@ class Kode:
         if self._serial is None:
             self._serial = open_serial(self.sim.serial)
         await serial_write(self._serial, data)
-
-    async def uart_bytes(self) -> int:
-        async with self.session.get(f"{self.sim.url}api/stats") as r:
-            return (await r.json())["uart_bytes"]
 
     def closed(self, waiting_for: str) -> EOFError:
         """What a wait raises when the page's WebSocket closed under it."""

@@ -25,19 +25,18 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use kodedot_chips::{Battery, Event, Motion};
 
 use crate::chips::Out;
 use serde_json::{json, Value};
-use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::emu::{self, Emu, Input, Launch};
-use crate::install::{self, InstallError, LinesPort};
+use crate::install::{self, InstallError};
 use crate::proto;
 use crate::sdcard::Card;
 use crate::serial::Serial;
@@ -64,7 +63,7 @@ const BACKLOG_BYTES: usize = 4 << 20;
 const STUCK: Duration = Duration::from_secs(120);
 
 /// What a page may send the firmware, and how long each may be: anything
-/// else is dropped here. kemu's frame buffer is 8 KB, header included.
+/// else is dropped here.
 fn from_page_len(t: u8) -> Option<(usize, usize)> {
     match t {
         proto::TOUCH => Some((5, 5)),
@@ -272,6 +271,7 @@ struct State {
     motion: Motion,
     pages: HashMap<u64, Page>,
     recent: VecDeque<String>,
+    join: AutoJoin,
     emu: Option<Arc<Emu>>,
     powering_off: bool,
     reset_combo: Option<JoinHandle<()>>,
@@ -279,8 +279,6 @@ struct State {
     card: Option<Card>,
     /// The computer on the USB cable: its last snapshot, for a page that joins late.
     usb: Option<Value>,
-    /// Installs under way, each hearing the console.
-    taps: Vec<(u64, std::sync::mpsc::Sender<String>)>,
 }
 
 impl State {
@@ -373,6 +371,36 @@ fn first_join(line: &str) -> bool {
     line.contains("kaos.radio C5: KODE services") && line.contains(" 0 networks,")
 }
 
+/// When to join the simulator's network for a C5 that knows none: on its
+/// word, unless a transfer is under way on the console (a `>|ready` and no
+/// `>ok` or `>err` yet), whose raw bytes the join's line would land in; then
+/// once it is over.
+#[derive(Default)]
+struct AutoJoin {
+    raw: bool,
+    owed: bool,
+}
+
+impl AutoJoin {
+    /// Is it time to join, now that the console said `line`?
+    fn heard(&mut self, line: &str) -> bool {
+        if line.starts_with(">|ready") {
+            self.raw = true;
+        } else if self.raw && (line.starts_with(">ok") || line.starts_with(">err")) {
+            self.raw = false;
+            return std::mem::take(&mut self.owed);
+        }
+        if first_join(line) {
+            if self.raw {
+                self.owed = true;
+                return false;
+            }
+            return true;
+        }
+        false
+    }
+}
+
 /// What the terminal does with each console line.
 pub type OnLine = Box<dyn Fn(&str) + Send>;
 
@@ -398,7 +426,7 @@ pub struct Bridge {
     joined: AtomicU64,
     /// What has crossed UART1 from the firmware, before the decoder: the
     /// simulator's bottleneck (api/stats).
-    uart_bytes: AtomicU64,
+
     /// Each console line, for the terminal.
     on_line: Mutex<Option<OnLine>>,
     /// Each change of state, with its detail.
@@ -422,13 +450,13 @@ impl Bridge {
                 motion: Motion::default(),
                 pages: HashMap::new(),
                 recent: VecDeque::new(),
+                join: AutoJoin::default(),
                 emu: None,
                 powering_off: false,
                 reset_combo: None,
                 sd_in,
                 card: None,
                 usb: None,
-                taps: vec![],
             }),
             powering: tokio::sync::Mutex::new(()),
             closing: tokio::sync::watch::Sender::new(false),
@@ -438,7 +466,6 @@ impl Bridge {
             usb_link: Mutex::new(crate::usblink::Link::new()),
             next_id: AtomicU64::new(1),
             joined: AtomicU64::new(0),
-            uart_bytes: AtomicU64::new(0),
             on_line: Mutex::new(None),
             on_state: Mutex::new(None),
         })
@@ -501,7 +528,6 @@ impl Bridge {
         };
         self.lock().emu = Some(emu.clone());
         self.start_usb();
-        self.spawn_pump(emu.clone(), wiring.uart);
         self.spawn_chips(emu.clone(), wiring.chips);
         let me = self.clone();
         let watched = emu.clone();
@@ -557,30 +583,6 @@ impl Bridge {
         }
     }
 
-    fn spawn_pump(self: &Arc<Self>, emu: Arc<Emu>, mut uart: tokio::net::tcp::OwnedReadHalf) {
-        let me = self.clone();
-        tokio::spawn(async move {
-            let mut dec = proto::Decoder::new();
-            let mut resets = emu.resets();
-            let mut buf = vec![0u8; 1 << 20];
-            while let Ok(n) = uart.read(&mut buf).await {
-                if n == 0 {
-                    break;
-                }
-                me.uart_bytes.fetch_add(n as u64, Ordering::Relaxed);
-                if emu.resets() != resets {
-                    // The chip was reset: the frame it was sending never ends.
-                    resets = emu.resets();
-                    dec.reset();
-                }
-                for (t, p) in dec.feed(&buf[..n]) {
-                    me.from_firmware(t, p);
-                }
-            }
-            drop(emu);
-        });
-    }
-
     /// The chips' LED, HAPTIC and POWER_OFF, and the speaker, as frames to
     /// the pages; the microphone's rate.
     fn spawn_chips(self: &Arc<Self>, emu: Arc<Emu>, mut events: mpsc::UnboundedReceiver<Out>) {
@@ -607,7 +609,7 @@ impl Bridge {
                     }
                     Out::Screen(shown) => crate::panel::frame(&shown),
                     Out::Reset => {
-                        emu.kemu_gone();
+                        me.rebooted();
                         continue;
                     }
                     Out::Usb(p) => {
@@ -653,31 +655,26 @@ impl Bridge {
         self.set_state(state, &detail);
     }
 
-    /// One frame from the firmware (or from the chips, standing in for it).
+    /// The chip reset, the first boot's or a later one: the screen, the
+    /// panel and the LED start dark, as the board's do while it comes up -
+    /// on the pages already here too - and the computer on the USB port finds
+    /// the device gone. The Mac's microphone is the page's: it stays as it was.
+    fn rebooted(&self) {
+        if let Some(u) = self.usb.get() {
+            u.rebooted();
+        }
+        let mut st = self.lock();
+        st.join = AutoJoin::default(); // a transfer under way died with it
+        st.dark();
+        st.led = Some(vec![0; 3]);
+        st.broadcast(Msg::Bin(proto::encode(proto::LED, &[0; 3]).into()));
+        st.send_battery();
+    }
+
+    /// One frame from the board (its chips and its panel).
     pub fn from_firmware(self: &Arc<Self>, t: u8, p: Vec<u8>) {
         let mut st = self.lock();
         match t {
-            proto::HELLO => {
-                if let Some(u) = self.usb.get() {
-                    u.rebooted();
-                }
-                // A boot, the first or after a reset: the screen, the panel
-                // and the LED start dark, as the board's do while it comes
-                // up - on the pages already here too. The Mac's microphone
-                // is the page's: it stays as it was.
-                st.dark();
-                st.led = Some(vec![0; 3]);
-                st.broadcast(Msg::Bin(proto::encode(proto::LED, &[0; 3]).into()));
-                if let Some(emu) = st.emu.clone() {
-                    emu.kemu_seen();
-                    // The P4's RTC keeps the wall clock across resets on the
-                    // board; here it starts as an RTC that kept its supply
-                    // would, at the Mac's time.
-                    let us = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
-                    emu.send(proto::TIME, &us.to_le_bytes());
-                    st.send_battery();
-                }
-            }
             proto::FB_RECT => st.apply(&p),
             proto::PANEL => st.panel = Some(p.clone()),
             proto::LED => st.led = Some(p.clone()),
@@ -695,8 +692,10 @@ impl Bridge {
     /// One console line: kept for late pages and crash reports, out of the
     /// serial port, to the terminal, to installs under way, to every page.
     pub fn line(&self, line: &str) {
+        let join;
         {
             let mut st = self.lock();
+            join = st.join.heard(line);
             st.recent.push_back(line.to_string());
             while st.recent.len() > CONSOLE_KEPT {
                 st.recent.pop_front();
@@ -704,13 +703,12 @@ impl Bridge {
             if let Some(s) = &*self.serial.lock().unwrap_or_else(PoisonError::into_inner) {
                 s.write_line(line);
             }
-            st.taps.retain(|(_, tx)| tx.send(line.to_string()).is_ok());
             st.broadcast_json(json!({"console": line}));
         }
         if let Some(f) = &*self.on_line.lock().unwrap_or_else(PoisonError::into_inner) {
             f(line);
         }
-        if first_join(line) {
+        if join {
             // The C5's vault starts blank, as a new board's does: the person
             // joins the one network the simulator has once, as they would
             // their own. An app that asks for WiFi then gets an address, as
@@ -984,11 +982,6 @@ impl Bridge {
         (st.state.clone(), st.detail.clone())
     }
 
-    /// The bytes that have crossed UART1 from the firmware, every boot's.
-    pub fn uart_bytes(&self) -> u64 {
-        self.uart_bytes.load(Ordering::Relaxed)
-    }
-
     /// The console lines the serial port dropped, nobody reading it.
     pub fn serial_dropped(&self) -> u64 {
         self.serial.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map_or(0, |s| s.dropped())
@@ -1005,45 +998,19 @@ impl Bridge {
         self.lock().fb.clone()
     }
 
-    /// Install `image` in the kodeOS running here, through its console as
-    /// kcli does; its progress goes to the console. Waits for an install
-    /// under way to end first.
+    /// Install `image` in the kodeOS running here, through the mailbox:
+    /// app_pending, then a reset, and kodeOS adopts it as it boots. Waits
+    /// for an install under way to end first.
     pub async fn install_image(self: &Arc<Self>, image: Vec<u8>) -> Result<(), InstallError> {
         let one = self.installing.clone().lock_owned().await;
         self.install_with(one, image).await
     }
 
     /// [`Bridge::install_image`], holding the install `one` already. The
-    /// work goes on, and holds `one`, if whoever awaits this goes first.
+    /// console is not the way in: esp-emu's USB-Serial/JTAG drops what a
+    /// stream sends faster than the chip takes it (esp-emulator#86).
     pub async fn install_with(self: &Arc<Self>, one: Installing, image: Vec<u8>) -> Result<(), InstallError> {
-        let me = self.clone();
-        let (mut port, feed) = LinesPort::new(Box::new(move |b: &[u8]| {
-            if let Some(emu) = me.lock().emu.clone() {
-                emu.console_bytes(b);
-            }
-        }));
-        let tap = Tap::new(self, feed);
-        let me = self.clone();
-        let done = tokio::task::spawn_blocking(move || {
-            let (_one, _tap) = (one, tap); // until the install ends, however it ends
-            let mut shown: i64 = -1;
-            let mut say = |text: &str| {
-                // Progress every 10 %, not every chunk.
-                if let Some(rest) = text.strip_prefix("-> ") {
-                    let frac = rest.split_whitespace().next().unwrap_or("");
-                    if let Some((d, t)) = frac.split_once('/') {
-                        let (d, t) = (d.parse::<i64>().unwrap_or(0), t.parse::<i64>().unwrap_or(1).max(1));
-                        if d * 10 / t == shown {
-                            return;
-                        }
-                        shown = d * 10 / t;
-                    }
-                }
-                me.line(&format!("[kode-emu] {text}"));
-            };
-            install::install(&image, &mut port, "the simulator's console", &mut say, install::PING_TIMEOUT)
-        });
-        done.await.unwrap_or_else(|e| Err(InstallError(format!("the install stopped: {e}"))))
+        self.mailbox(one, image).await.map(|_| ()).map_err(InstallError)
     }
 
     /// Put `image` in the mailbox and reset the chip, as an Arduino or
@@ -1132,26 +1099,6 @@ impl Bridge {
 /// The one install under way: see [`Bridge::try_installing`].
 pub type Installing = tokio::sync::OwnedMutexGuard<()>;
 
-/// An install hearing the console, until it is dropped.
-struct Tap {
-    bridge: Arc<Bridge>,
-    id: u64,
-}
-
-impl Tap {
-    fn new(bridge: &Arc<Bridge>, feed: std::sync::mpsc::Sender<String>) -> Tap {
-        let id = bridge.next_id.fetch_add(1, Ordering::SeqCst);
-        bridge.lock().taps.push((id, feed));
-        Tap { bridge: bridge.clone(), id }
-    }
-}
-
-impl Drop for Tap {
-    fn drop(&mut self) {
-        self.bridge.lock().taps.retain(|(id, _)| *id != self.id);
-    }
-}
-
 /// A folder of the system's temporary one, gone with whatever is in it once
 /// this is dropped.
 struct TempDir(PathBuf);
@@ -1193,6 +1140,23 @@ mod tests {
         ));
         assert!(!first_join("!N 3741 kaos.radio C5: KODE services v3, 1 networks, 0 BLE keys, identity 0x00"));
         assert!(!first_join("[kode-emu] joining kode-emu for you: the C5 knows no network yet"));
+    }
+
+    #[test]
+    fn the_join_waits_for_a_transfer_under_way_to_end() {
+        let c5_blank = "!N 3741 kaos.radio C5: KODE services v3, 0 networks, 0 BLE keys, identity 0x00";
+        let mut j = AutoJoin::default();
+        assert!(j.heard(c5_blank), "nothing under way: join now");
+        let mut j = AutoJoin::default();
+        assert!(!j.heard(">|ready chunk=4096"));
+        assert!(!j.heard(c5_blank), "a file_put's raw bytes are on the console");
+        assert!(!j.heard(">|ack"));
+        assert!(j.heard(">ok"), "the transfer over: join now");
+        assert!(!j.heard(">ok"), "once");
+        let mut j = AutoJoin::default();
+        j.heard(">|ready chunk=4096");
+        j.heard(c5_blank);
+        assert!(j.heard(">err code=5 msg=file_put"));
     }
 
     /// Whatever the queue has now, and how many times it said the page
@@ -1292,6 +1256,6 @@ mod tests {
         assert_eq!(from_page_len(proto::PCM_IN), Some((2, 8185)));
         assert_eq!(from_page_len(proto::MOTION), Some((40, 40)));
         assert_eq!(from_page_len(proto::LED), None);
-        assert_eq!(from_page_len(proto::CONSOLE_IN), None);
+        assert_eq!(from_page_len(0x84), None); // kemu's CONSOLE_IN, which a page never sent
     }
 }

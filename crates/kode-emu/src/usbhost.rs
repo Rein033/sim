@@ -16,7 +16,7 @@
 //!   Keyboard usages retain the US and Spanish text translation; mouse
 //!   buttons, relative motion and absolute axes remain entirely virtual.
 //!
-//! It speaks the USB_* frames of kemu_proto.h, which were kemu's device
+//! It speaks the USB_* frames of [`crate::proto`], which were kemu's device
 //! controller's and are now [`crate::usblink`]'s. Everything here runs on one
 //! thread of its own, which owns the state and blocks on the frames it
 //! waits for; the bridge hands it frames and commands through a channel and
@@ -43,9 +43,9 @@ pub const DEV_CLEAR: u8 = 3;
 pub const DEV_EP_OPEN: u8 = 4;
 /// The stack closed an endpoint, or all endpoints (0xff).
 pub const DEV_EP_CLOSE: u8 = 6;
-/// The firmware's OUT endpoint queue, in bytes, per endpoint (KEMU_USB_CREDIT).
+/// The firmware's OUT endpoint queue, in bytes, per endpoint.
 const CREDIT: u32 = 8192;
-/// The biggest OUT chunk: kemu's frame buffer is 8 KB.
+/// The biggest OUT chunk.
 const CHUNK: usize = 4096;
 /// An answer from the firmware that takes longer than this is not coming: the
 /// emulated P4 is slow, and a SCSI command may sit in the card for seconds.
@@ -1145,9 +1145,10 @@ impl Host {
                 continue;
             }
             if interface.endpoints.iter().any(|e| !e.representable()) {
-                self.dev
-                    .interface_errors
-                    .insert(interface.number, "MSC endpoint cannot be represented by kemu's controller".into());
+                self.dev.interface_errors.insert(
+                    interface.number,
+                    "MSC endpoint the P4's USB-OTG cannot take (number or transactions)".into(),
+                );
                 continue;
             }
             let endpoints = |input| {
@@ -1181,7 +1182,7 @@ impl Host {
 
     fn init_hid(&mut self, interface: &usbconfig::Interface) -> Result<HidLayout, UsbErr> {
         if interface.endpoints.iter().any(|e| !e.representable()) {
-            return Err(UsbErr::Protocol("HID endpoint cannot be represented by kemu's controller".into()));
+            return Err(UsbErr::Protocol("HID endpoint the P4's USB-OTG cannot take (number or transactions)".into()));
         }
         if !interface.endpoints.iter().any(|e| e.input() && e.transfer() == usbconfig::TRANSFER_INTERRUPT) {
             return Err(UsbErr::Protocol("HID interface has no interrupt IN endpoint".into()));
@@ -2143,8 +2144,8 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// A USB mass-storage device as the firmware's TinyUSB presents one to
-    /// kemu's controller: it answers the frames the computer sends the way
+    /// A USB mass-storage device as the firmware's TinyUSB presents one over
+    /// the USB link: it answers the frames the computer sends the way
     /// the stack would (control transfers cut in 64-byte packets, BOT, SCSI).
     struct Fake {
         disk: Vec<u8>,

@@ -3,8 +3,7 @@
 //! panel, the video stream's format, and the rows of each frame that
 //! changed. The firmware's own `esp_lcd` path drives it, unchanged.
 //!
-//! What the page needs from it is what kemu's stand-in sent over UART1: the
-//! picture as FB_RECT bands, and the panel's state as PANEL (lit, and the
+//! What the page needs from it: the picture as FB_RECT bands, and the panel's state as PANEL (lit, and the
 //! brightness in percent), which the DCS commands set - DISPON/DISPOFF,
 //! SLPOUT/SLPIN and WRDISBV (0x51).
 
@@ -20,7 +19,7 @@ const DCS_DISPOFF: u8 = 0x28;
 const DCS_DISPON: u8 = 0x29;
 const DCS_WRDISBV: u8 = 0x51;
 
-/// What the panel shows the page: a frame for the bridge, as kemu sent it.
+/// What the panel shows the page: a frame for the bridge.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
     /// An FB_RECT payload: x, y, w, h (u16 LE), then RGB565 LE pixels.

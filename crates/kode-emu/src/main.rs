@@ -1,11 +1,10 @@
 //! kode-emu: a Kode Dot on the desk.
 //!
-//! One binary, every command: `build` builds a
-//! project with kemu in it (or, `--board`, as for the board); `run` builds
-//! and boots it in esp-emu with the board's chips in-process and serves the
-//! page; `install` puts an app in a running kodeOS through its console, or
-//! `--mailbox` into app_pending as an Arduino upload does; `review` puts an
-//! app through a scenario, headless.
+//! One binary, every command: `build` builds a project as for the board;
+//! `run` builds and boots it in esp-emu with the board's chips in-process
+//! and serves the page; `install` puts an app in a running kodeOS's mailbox,
+//! as an Arduino upload does; `review` puts an app through a scenario,
+//! headless.
 
 mod audio;
 mod bridge;
@@ -41,16 +40,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Build a project for the simulator.
+    /// Build a project: the image a Kode Dot runs, the one the emulator runs.
     Build {
         /// An ESP-IDF project: a kode-sdk app or kodeOS
         project: PathBuf,
         /// Build against this kode-sdk checkout instead of the pinned one
         #[arg(long, value_name = "DIR")]
         sdk: Option<PathBuf>,
-        /// Build it as for the board: kemu left out, the image a Kode Dot
-        /// (or a factory kodeOS's mailbox) takes
-        #[arg(long)]
+        /// Every build is the board's now; kept so older scripts run
+        #[arg(long, hide = true)]
         board: bool,
         /// Also print what it built on stdout, as one JSON object:
         /// `merged_bin` (what `run --firmware` boots), `elf`, `app_bin`
@@ -67,13 +65,11 @@ enum Cmd {
         /// The simulator whose page is on this port (default: the one started last)
         #[arg(long)]
         port: Option<u16>,
-        /// Put the app in the app_pending partition and reset the chip, as
-        /// an Arduino/esptool upload does: kodeOS adopts it as it boots.
-        /// No console needed, whatever is running
-        #[arg(long)]
+        /// The mailbox is how every install goes now; kept so older scripts run
+        #[arg(long, hide = true)]
         mailbox: bool,
-        /// Build it as for the board (no kemu): what a factory kodeOS takes
-        #[arg(long)]
+        /// Every build is the board's now; kept so older scripts run
+        #[arg(long, hide = true)]
         board: bool,
     },
     /// Put an app through a scenario in a Kode Dot of its own, headless: a
@@ -82,14 +78,14 @@ enum Cmd {
     /// Exits 0 when every check passed, 1 when one failed, 2 when the review
     /// could not run at all.
     Review {
-        /// The app built for the simulator (kode-emu build's <app>.bin), or its project to build
+        /// The app (kode-emu build's <app>.bin), or its project to build
         app: PathBuf,
         /// The scenario (JSON); without one, the checks every review makes
         scenario: Option<PathBuf>,
         /// Where the verdict goes
         #[arg(long, default_value = "review")]
         out: PathBuf,
-        /// kodeOS built for the simulator (a folder with merged-binary.bin
+        /// kodeOS built (a folder with merged-binary.bin
         /// and kodeos.elf), or a KodeOS checkout [default: $KODE_EMU_KODEOS]
         #[arg(long, env = "KODE_EMU_KODEOS")]
         kodeos: PathBuf,
@@ -124,7 +120,7 @@ enum Cmd {
         #[arg(long)]
         no_wifi: bool,
         /// A network with no way out but DNS, as a review's ("network":
-        /// "none"): the clock comes from the P4's RTC, not the internet
+        /// "none"): nothing to ask the time of, so the clock stays unset
         #[arg(long)]
         no_internet: bool,
         /// The microSD's card image, made (1 GB, FAT32) if it does not exist
@@ -149,11 +145,11 @@ enum Cmd {
 
 fn main() -> ExitCode {
     match Cli::parse().cmd {
-        Cmd::Build { project, sdk, board, json } => {
-            ExitCode::from(build::command(&project, sdk.as_deref(), board, json) as u8)
+        Cmd::Build { project, sdk, board: _, json } => {
+            ExitCode::from(build::command(&project, sdk.as_deref(), json) as u8)
         }
-        Cmd::Install { project, sdk, port, mailbox, board } => {
-            ExitCode::from(install::command(&project, sdk.as_deref(), port, mailbox, board) as u8)
+        Cmd::Install { project, sdk, port, mailbox: _, board: _ } => {
+            ExitCode::from(install::command(&project, sdk.as_deref(), port) as u8)
         }
         Cmd::Review { app, scenario, out, kodeos } => {
             let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
@@ -184,7 +180,7 @@ fn main() -> ExitCode {
             // Held until kode-emu exits: the saved flash is this run's.
             let mut _flash_lock = None;
             let (firmware, elf) = match (project, firmware) {
-                (Some(project), _) => match build::built(&project, sdk.as_deref(), false) {
+                (Some(project), _) => match build::built(&project, sdk.as_deref()) {
                     // The build's own image is made again by the next build.
                     Ok(fw) if save_state => match run::saved_flash(&fw.merged_bin) {
                         Ok((flash, lock)) => {

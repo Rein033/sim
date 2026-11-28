@@ -127,7 +127,7 @@ async def test_a_boot_that_never_comes_up_is_killed(tmp_path):
     assert s.proc.poll() is not None
 
 
-async def test_fake_startup_opens_control_and_chips_before_announcing_uart():
+async def test_fake_startup_opens_control_and_chips_before_announcing_up():
     import socket
     import sys
     from contextlib import ExitStack, suppress
@@ -135,7 +135,7 @@ async def test_fake_startup_opens_control_and_chips_before_announcing_uart():
 
     with ExitStack() as reservations:
         ports = {}
-        for name in ("uart1", "control", "cosim"):
+        for name in ("control", "cosim"):
             listener = reservations.enter_context(socket.socket())
             listener.bind(("127.0.0.1", 0))
             ports[name] = listener.getsockname()[1]
@@ -157,14 +157,6 @@ async def test_fake_startup_opens_control_and_chips_before_announcing_uart():
             await control.drain()
             assert await reader.readline() == b"ok\n"
 
-            reader, uart = await asyncio.open_connection("127.0.0.1", ports["uart1"])
-            writers.append(uart)
-            decoder, frames = kd.Decoder(), []
-            while len(frames) < 2:
-                chunk = await reader.read(65536)
-                assert chunk, "UART closed before its initial frames"
-                frames.extend(decoder.feed(chunk))
-            assert [kind for kind, _ in frames] == [kd.HELLO, kd.FB_RECT]
 
             for writer in reversed(writers):
                 writer.close()

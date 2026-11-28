@@ -247,8 +247,8 @@ function setState(s, detail = "", local = false) {
 
 function powerOn() { sendJson({ power: "on" }); }
 $("power").onclick = powerOn;
-// An app built for the simulator (kode-emu build prints its .bin), into this
-// Kode Dot's kodeOS, which then boots it.
+// An app (kode-emu build prints its .bin), into this Kode Dot's kodeOS's
+// mailbox: it resets, and kodeOS adopts the app and boots it.
 $("app").onchange = async () => {
   const file = $("app").files[0];
   $("app").value = "";

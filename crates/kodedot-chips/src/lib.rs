@@ -34,7 +34,7 @@ pub const PIN_IOEXP_INT: u8 = 6;
 /// The sixth button, on a P4 pin of its own, active low.
 pub const PIN_BUTTON_TOP: u8 = 35;
 
-/// Buttons as the page sends them (kemu_proto.h's KEMU_BTN_*).
+/// Buttons as the page sends them (BUTTONS frames).
 pub const BTN_TOP: u8 = 1 << 0;
 pub const BTN_BOT: u8 = 1 << 1;
 pub const BTN_LEFT: u8 = 1 << 2;

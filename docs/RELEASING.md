@@ -8,8 +8,7 @@
    ```
    It builds kode-sdk's examples and kodeOS with ESP-IDF v6.1 and boots
    them in the pinned esp-emu through `kode-emu`: the chips, the screen,
-   sound, the card, the network, `install`, `install --mailbox` and
-   `review`.
+   sound, the card, the network, `install` and `review`.
 3. **By hand, once:**
    - `kode-emu run` on KodeOS (kodediy/KodeOS), from a clean cache. Touch, the buttons,
      the LED, sound and the console on the page.

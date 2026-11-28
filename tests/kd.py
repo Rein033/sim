@@ -1,8 +1,7 @@
 """The KD frames, as the tests see them: what crosses the page's WebSocket.
 
 A frame is b"KD", a type byte, a little-endian u32 length and the payload
-(crates/kode-emu/src/proto.rs is the real one). The page never sees
-FB_PACKED: kode-emu unpacks the pixels and hands on FB_RECT.
+(crates/kode-emu/src/proto.rs is the real one).
 """
 
 import re
@@ -13,7 +12,6 @@ MAGIC = b"KD"
 HEADER = 7
 MAX_LEN = 600_000
 
-HELLO = 0x01
 FB_RECT = 0x10
 PANEL = 0x11
 LED = 0x20
@@ -26,8 +24,6 @@ TOUCH = 0x80
 BUTTONS = 0x81
 PCM_IN = 0x82
 BATTERY = 0x83
-CONSOLE_IN = 0x84
-TIME = 0x88
 MOTION = 0x8D
 USB_IN = 0x60
 USB_DEV = 0x61
