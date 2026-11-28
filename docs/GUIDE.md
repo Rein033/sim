@@ -218,8 +218,10 @@ kode-emu run --firmware kodeos.bin
 Its console is its USB-Serial/JTAG through esp-emu's stdin and stdout. esp-emu
 drops what does not fit in the USB-Serial/JTAG's 64-byte receive FIFO
 ([esp-emulator#86](https://github.com/espressif/esp-emulator/issues/86)), so
-kode-emu hands the console's input on 64 bytes at a time, half a millisecond
-of the Kode Dot's own time apart.
+kode-emu hands the console's input on 64 bytes at a time, 2 ms of the Kode
+Dot's own time apart: some 14 KB a second, so a `kcli.py file-put` of a
+megabyte takes over a minute. Installs go through the mailbox, which does
+not use the console.
 
 ## Installing apps
 

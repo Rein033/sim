@@ -17,8 +17,11 @@ the component kode-emu linked into a build for the emulator, is gone.
 - **The console is the firmware's USB-Serial/JTAG**, through esp-emu's stdin
   and stdout, as the USB-C port's serial port is on the board. esp-emu drops
   what does not fit in its 64-byte receive FIFO (esp-emulator#86), so
-  kode-emu hands the console's input on 64 bytes at a time, half a
-  millisecond of the Kode Dot's own time apart.
+  kode-emu hands the console's input on 64 bytes at a time, 2 ms of
+  the Kode Dot's own time apart (some 14 KB a second).
+- **kode-emu joins its network for a blank C5 only between transfers.** Its
+  `wifi_join` waits for a `file_put` under way on the console to end, instead
+  of landing in its raw bytes.
 - **`kode-emu install` goes through the mailbox**, as an Arduino upload does:
   the app into app_pending, a reset, and kodeOS adopts it as it boots. The
   page's install and `kode-emu review` do the same. `--mailbox` is accepted

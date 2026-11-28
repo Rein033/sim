@@ -1145,9 +1145,10 @@ impl Host {
                 continue;
             }
             if interface.endpoints.iter().any(|e| !e.representable()) {
-                self.dev
-                    .interface_errors
-                    .insert(interface.number, "MSC endpoint the P4's USB-OTG cannot take (number or transactions)".into());
+                self.dev.interface_errors.insert(
+                    interface.number,
+                    "MSC endpoint the P4's USB-OTG cannot take (number or transactions)".into(),
+                );
                 continue;
             }
             let endpoints = |input| {

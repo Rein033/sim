@@ -38,9 +38,11 @@ const PSRAM: &str = "32M";
 /// stdin as it arrives and drops what does not fit, where a computer's USB
 /// would wait for the chip to take it: console input goes a FIFO at a time.
 const USJ_FIFO: usize = 64;
-/// Emulated time between two FIFOs of console input: room for the driver's
-/// interrupt to take one before the next, 128 KB a second.
-const USJ_PACE_NS: u64 = 500_000;
+/// Emulated time between two FIFOs of console input: room for the driver
+/// to take one before the next, even across a flash write, which holds its
+/// interrupt off (at 0.5 ms a file put into the flash lost bytes); some
+/// 14 KB a second.
+const USJ_PACE_NS: u64 = 2_000_000;
 const CHIPS_WAIT: Duration = Duration::from_secs(15);
 const STOP_WAIT: Duration = Duration::from_secs(5);
 const C5_WAIT: Duration = Duration::from_secs(10);

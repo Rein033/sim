@@ -271,6 +271,7 @@ struct State {
     motion: Motion,
     pages: HashMap<u64, Page>,
     recent: VecDeque<String>,
+    join: AutoJoin,
     emu: Option<Arc<Emu>>,
     powering_off: bool,
     reset_combo: Option<JoinHandle<()>>,
@@ -370,6 +371,36 @@ fn first_join(line: &str) -> bool {
     line.contains("kaos.radio C5: KODE services") && line.contains(" 0 networks,")
 }
 
+/// When to join the simulator's network for a C5 that knows none: on its
+/// word, unless a transfer is under way on the console (a `>|ready` and no
+/// `>ok` or `>err` yet), whose raw bytes the join's line would land in; then
+/// once it is over.
+#[derive(Default)]
+struct AutoJoin {
+    raw: bool,
+    owed: bool,
+}
+
+impl AutoJoin {
+    /// Is it time to join, now that the console said `line`?
+    fn heard(&mut self, line: &str) -> bool {
+        if line.starts_with(">|ready") {
+            self.raw = true;
+        } else if self.raw && (line.starts_with(">ok") || line.starts_with(">err")) {
+            self.raw = false;
+            return std::mem::take(&mut self.owed);
+        }
+        if first_join(line) {
+            if self.raw {
+                self.owed = true;
+                return false;
+            }
+            return true;
+        }
+        false
+    }
+}
+
 /// What the terminal does with each console line.
 pub type OnLine = Box<dyn Fn(&str) + Send>;
 
@@ -419,6 +450,7 @@ impl Bridge {
                 motion: Motion::default(),
                 pages: HashMap::new(),
                 recent: VecDeque::new(),
+                join: AutoJoin::default(),
                 emu: None,
                 powering_off: false,
                 reset_combo: None,
@@ -632,6 +664,7 @@ impl Bridge {
             u.rebooted();
         }
         let mut st = self.lock();
+        st.join = AutoJoin::default(); // a transfer under way died with it
         st.dark();
         st.led = Some(vec![0; 3]);
         st.broadcast(Msg::Bin(proto::encode(proto::LED, &[0; 3]).into()));
@@ -659,8 +692,10 @@ impl Bridge {
     /// One console line: kept for late pages and crash reports, out of the
     /// serial port, to the terminal, to installs under way, to every page.
     pub fn line(&self, line: &str) {
+        let join;
         {
             let mut st = self.lock();
+            join = st.join.heard(line);
             st.recent.push_back(line.to_string());
             while st.recent.len() > CONSOLE_KEPT {
                 st.recent.pop_front();
@@ -673,7 +708,7 @@ impl Bridge {
         if let Some(f) = &*self.on_line.lock().unwrap_or_else(PoisonError::into_inner) {
             f(line);
         }
-        if first_join(line) {
+        if join {
             // The C5's vault starts blank, as a new board's does: the person
             // joins the one network the simulator has once, as they would
             // their own. An app that asks for WiFi then gets an address, as
@@ -1105,6 +1140,23 @@ mod tests {
         ));
         assert!(!first_join("!N 3741 kaos.radio C5: KODE services v3, 1 networks, 0 BLE keys, identity 0x00"));
         assert!(!first_join("[kode-emu] joining kode-emu for you: the C5 knows no network yet"));
+    }
+
+    #[test]
+    fn the_join_waits_for_a_transfer_under_way_to_end() {
+        let c5_blank = "!N 3741 kaos.radio C5: KODE services v3, 0 networks, 0 BLE keys, identity 0x00";
+        let mut j = AutoJoin::default();
+        assert!(j.heard(c5_blank), "nothing under way: join now");
+        let mut j = AutoJoin::default();
+        assert!(!j.heard(">|ready chunk=4096"));
+        assert!(!j.heard(c5_blank), "a file_put's raw bytes are on the console");
+        assert!(!j.heard(">|ack"));
+        assert!(j.heard(">ok"), "the transfer over: join now");
+        assert!(!j.heard(">ok"), "once");
+        let mut j = AutoJoin::default();
+        j.heard(">|ready chunk=4096");
+        j.heard(c5_blank);
+        assert!(j.heard(">err code=5 msg=file_put"));
     }
 
     /// Whatever the queue has now, and how many times it said the page
