@@ -213,6 +213,8 @@ pub enum Input {
     Motion(Motion),
     /// The 125 kHz card held to the antenna: its EM4100 ID, or none.
     Rfid(Option<[u8; 5]>),
+    /// The NFC tag held to the antenna, or none.
+    Nfc(Option<crate::nfc::Tag>),
 }
 
 /// One running esp-emu: its process, its console, its control port and the
@@ -435,6 +437,10 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
                 Input::Motion(m) => board.set_motion(m),
                 Input::Rfid(card) => {
                     board.set_rfid_card(card);
+                    Ok(())
+                }
+                Input::Nfc(tag) => {
+                    board.set_nfc_tag(tag);
                     Ok(())
                 }
             };

@@ -200,3 +200,24 @@ fn a_pin_s_pwm_is_read_back() {
     assert_eq!(m.sim_time_ns, 7000);
     assert_eq!(m.payload, Payload::PwmState { pin: 47, period_ns: 8000, high_ns: 4000 });
 }
+
+#[test]
+fn an_spi_device_claims_its_chip_select_and_its_bus_pads() {
+    let claims = vec![Claim::Spi { cs: 28, clk: 30, mosi: 31, miso: 32 }];
+    assert_eq!(hex(&register("nfc", &claims)), "2213080112036e66631a0a1a08081c101e181f2020");
+}
+
+#[test]
+fn an_spi_transfer_is_read_back_and_answered_with_what_it_reads() {
+    let raw: Vec<u8> = (0..50)
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&"08a8463a14082a1a10080210001a027f002002288080808002"[i..i + 2], 16).unwrap())
+        .collect();
+    let m = decode(&raw).unwrap();
+    assert_eq!(m.sim_time_ns, 9000);
+    assert_eq!(
+        m.payload,
+        Payload::Spi(SpiRequest { id: 42, bus: 2, cs_slot: 0, tx: vec![0x7f, 0], rx_len: 2, pin_levels: 1 << 29 })
+    );
+    assert_eq!(hex(&spi_reply(42, &[0x00, 0x31])), "420a082a10011a0200312002");
+}

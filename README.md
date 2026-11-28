@@ -61,7 +61,7 @@ kode-emu runs on esp-emu 1.3.0, which models the Kode Dot's screen (MIPI-DSI), i
 | Infrared (on the ESP32-C5) | ✅ what an app sends is decoded in the window (NEC), and a remote's keys are played into its receiver | |
 | The 32 kHz crystal, light sleep | ❌ | esp-emu ([esp-emulator#54](https://github.com/espressif/esp-emulator/issues/54)) |
 | 125 kHz RFID | ✅ an EM4100 card held to the antenna from the window, read by the front end's own ADC | |
-| NFC | ❌ absent, as on a board without it | |
+| NFC | ✅ the ST25R3916B reader answered as ST's RFAL drives it; a Type 2 tag (a 4- or 7-byte UID and an NDEF text) held to it from the window | |
 | Speed | 🟡 kodeOS boots and runs in real time on an Apple M-series Mac; heavy apps and smaller computers go slower, since each emulator runs on one core. Settings shows the speed | [esp-emulator#53](https://github.com/espressif/esp-emulator/issues/53) |
 
 ✅ works · 🟡 works, through a stand-in or with limits · ❌ not yet

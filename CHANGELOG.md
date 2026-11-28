@@ -11,6 +11,14 @@ the component kode-emu linked into a build for the emulator, is gone.
 
 ### Added
 
+- **An NFC tag held to the reader.** kode-emu is the Kode Dot's ST25R3916B
+  on SPI, as far as ST's RFAL goes to read a tag, and the tag is an
+  ISO 14443-3A Type 2 one (NTAG-like) with a 4- or 7-byte UID and, if
+  wanted, an NDEF text. kode-sdk's `nfc_read` reads its UID and its text.
+  The window has an **NFC tag** card to hold one. Other tag types, writing
+  and card emulation are not modelled.
+- The cosim crate is an SPI device (`Claim::Spi`, answered with
+  `spi_reply`), with a chip select the firmware drives as a plain GPIO.
 - **A 125 kHz card held to the antenna.** kode-emu hears the front end's
   carrier (its PWM on GPIO47) and, with a card held to it, plays an EM4100
   tag's envelope into GPIO54's ADC, in Manchester at RF/64, which kode-sdk's

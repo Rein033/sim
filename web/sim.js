@@ -105,6 +105,7 @@ function onJson(j) {
   if ("sd" in j) $("sdin").checked = !!j.sd;
   if ("usb" in j) usbPanel(j.usb);
   if ("ir" in j && j.ir.sent) $("irsent").textContent = `Sent: ${j.ir.sent.said}`;
+  if ("nfc" in j) $("nfcst").textContent = j.nfc ? `Tag ${j.nfc.uid}${j.nfc.text ? ` ("${j.nfc.text}")` : ""} held to the antenna.` : "No tag at the antenna.";
   if ("rfid" in j) $("rfidst").textContent = j.rfid.em4100 ? `Card ${j.rfid.em4100} held to the antenna.` : "No card at the antenna.";
   if ("battery" in j) { $("pct").value = j.battery.percent; $("pctv").textContent = `${j.battery.percent} %`; $("usb").checked = j.battery.usb; }
 }
@@ -120,6 +121,17 @@ $("irsend").onclick = () => {
   }
   sendJson({ ir: { nec: { addr, cmd } } });
 };
+
+// ---- An NFC tag held to the antenna (a Type 2, NTAG-like) --------------------
+$("nfchold").onclick = () => {
+  const uid = $("nfcuid").value.replace(/[\s:-]/g, "");
+  if (!/^([0-9a-fA-F]{8}|[0-9a-fA-F]{14})$/.test(uid)) {
+    $("nfcst").textContent = "A tag's UID is 4 or 7 bytes: 8 or 14 hex digits.";
+    return;
+  }
+  sendJson({ nfc: { uid: uid.toUpperCase(), text: $("nfctext").value } });
+};
+$("nfcaway").onclick = () => sendJson({ nfc: null });
 
 // ---- A 125 kHz card held to the antenna (an EM4100 tag) --------------------
 $("rfidhold").onclick = () => {

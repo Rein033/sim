@@ -26,6 +26,9 @@ pub enum Claim {
     Gpio { drive: u64, watch: u64, edge: u64, pwm: u64 },
     /// The voltage on an ADC pad ([`analog_drive`], [`analog_wave`]).
     Analog { pin: u8 },
+    /// The SPI device on this chip select, an active-low one; the bus pads
+    /// let a chip select the firmware drives as a plain GPIO be routed.
+    Spi { cs: u8, clk: u8, mosi: u8, miso: u8 },
     /// The device at this 7-bit address, on these two pads.
     I2c { addr: u8, scl: u8, sda: u8 },
     /// The audio device on these I2S data pads, named from the chip's end:
@@ -114,6 +117,22 @@ pub struct I2sFormat {
     pub bits: u32,
 }
 
+/// One SPI transfer the chip waits on (BusRequest.spi).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpiRequest {
+    /// The correlation id the answer echoes.
+    pub id: u64,
+    /// The GPSPI instance: 2 or 3.
+    pub bus: u32,
+    pub cs_slot: u32,
+    /// What the master clocked out.
+    pub tx: Vec<u8>,
+    /// Bytes it reads back; 0 for a write, which is not answered.
+    pub rx_len: usize,
+    /// Every pin's level as the transfer was clocked, bit N for GPIO N.
+    pub pin_levels: u64,
+}
+
 /// One I2C transaction the chip waits on (BusRequest.i2c).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct I2cRequest {
@@ -143,6 +162,9 @@ pub enum Payload {
         reason: String,
     },
     I2c(I2cRequest),
+    /// An SPI transfer to a [`Claim::Spi`] device: answer one with an
+    /// `rx_len` ([`spi_reply`]), never one without.
+    Spi(SpiRequest),
     /// A bus request this crate does not answer (SPI).
     OtherBus {
         id: u64,
@@ -300,6 +322,14 @@ pub fn register(name: &str, claims: &[Claim]) -> Vec<u8> {
                 }
                 ld(&mut inner, 17, &i2s);
             }
+            Claim::Spi { cs, clk, mosi, miso } => {
+                let mut spi = vec![];
+                vf(&mut spi, 1, cs as u64);
+                vf(&mut spi, 2, clk as u64);
+                vf(&mut spi, 3, mosi as u64);
+                vf(&mut spi, 4, miso as u64);
+                ld(&mut inner, 3, &spi);
+            }
             Claim::Analog { pin } => {
                 let mut a = vec![];
                 vf(&mut a, 1, pin as u64);
@@ -385,6 +415,20 @@ pub fn analog_wave(at_ns: u64, pin: u8, period_ns: u64, millivolts: &[u32]) -> V
     out
 }
 
+/// BusReply to an SPI transfer: the bytes the device put on MISO.
+pub fn spi_reply(id: u64, data: &[u8]) -> Vec<u8> {
+    let mut r = vec![];
+    vf(&mut r, 1, id);
+    vf(&mut r, 2, 1);
+    if !data.is_empty() {
+        ld(&mut r, 3, data);
+    }
+    vf(&mut r, 4, 2); // BUS_OP_SPI
+    let mut out = vec![];
+    ld(&mut out, 8, &r);
+    out
+}
+
 pub fn i2c_reply(id: u64, data: Option<&[u8]>) -> Vec<u8> {
     let mut r = vec![];
     vf(&mut r, 1, id);
@@ -467,6 +511,7 @@ pub fn decode(buf: &[u8]) -> Option<Message> {
             7 => {
                 let mut id = 0;
                 let mut i2c = None;
+                let mut spi = None;
                 for (n, v, b) in fields(b)? {
                     match n {
                         1 => id = v,
@@ -485,12 +530,27 @@ pub fn decode(buf: &[u8]) -> Option<Message> {
                             }
                             i2c = Some(t);
                         }
+                        3 => {
+                            let mut t = SpiRequest { id: 0, bus: 0, cs_slot: 0, tx: vec![], rx_len: 0, pin_levels: 0 };
+                            for (n, v, b) in fields(b)? {
+                                match n {
+                                    1 => t.bus = v as u32,
+                                    2 => t.cs_slot = v as u32,
+                                    3 => t.tx = b.to_vec(),
+                                    4 => t.rx_len = v as usize,
+                                    5 => t.pin_levels = v,
+                                    _ => {}
+                                }
+                            }
+                            spi = Some(t);
+                        }
                         _ => {}
                     }
                 }
-                m.payload = match i2c {
-                    Some(t) => Payload::I2c(I2cRequest { id, ..t }),
-                    None => Payload::OtherBus { id },
+                m.payload = match (i2c, spi) {
+                    (Some(t), _) => Payload::I2c(I2cRequest { id, ..t }),
+                    (None, Some(t)) => Payload::Spi(SpiRequest { id, ..t }),
+                    (None, None) => Payload::OtherBus { id },
                 };
             }
             9 => {
