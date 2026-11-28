@@ -62,6 +62,7 @@ kode-emu runs on esp-emu 1.3.0, which models the Kode Dot's screen (MIPI-DSI), i
 | The 32 kHz crystal, light sleep | ❌ | esp-emu ([esp-emulator#54](https://github.com/espressif/esp-emulator/issues/54)) |
 | 125 kHz RFID | ✅ an EM4100 card held to the antenna from the window, read by the front end's own ADC | |
 | NFC | ✅ the ST25R3916B reader answered as ST's RFAL drives it; a Type 2 tag (a 4- or 7-byte UID and an NDEF text) held to it from the window | |
+| Expansion header (J3) | 🟡 Espressif's virtual parts plugged into its positions from the window (a button, a knob, a thermistor, SHT31, SSD1306, TMP123, MH-Z19B, KY-040, SG90, DHT22, WS2812), fetched the first time | plugging one in or out restarts the Kode Dot ([esp-emulator#89](https://github.com/espressif/esp-emulator/issues/89)) |
 | Speed | 🟡 kodeOS boots and runs in real time on an Apple M-series Mac; heavy apps and smaller computers go slower, since each emulator runs on one core. Settings shows the speed | [esp-emulator#53](https://github.com/espressif/esp-emulator/issues/53) |
 
 ✅ works · 🟡 works, through a stand-in or with limits · ❌ not yet

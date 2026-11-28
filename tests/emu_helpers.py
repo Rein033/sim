@@ -39,6 +39,7 @@ class Kode:
         self.sim, self.cache = sim, cache
         self.backlog: collections.deque[tuple[int, bytes]] = collections.deque()
         self.console: list[str] = []          # every line, from the first
+        self.parts: dict[str, dict] = {}     # what J3's parts last showed, by name
         self.usb: dict = {}                   # the computer on the USB-C port, as last told
         self.ble: list[dict] = []             # what the Bluetooth phone did and heard, in order
         self.on_line: list = []
@@ -90,6 +91,8 @@ class Kode:
                         self.usb = j["usb"]
                     if "ble" in j:
                         self.ble.append(j["ble"])
+                    if "part_state" in j:
+                        self.parts.update(j["part_state"])
                 self._more.set()
         finally:
             self._eof = True

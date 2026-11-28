@@ -106,6 +106,10 @@ function onJson(j) {
   if ("usb" in j) usbPanel(j.usb);
   if ("ir" in j && j.ir.sent) $("irsent").textContent = `Sent: ${j.ir.sent.said}`;
   if ("ble" in j) blePhone(j.ble);
+  if ("j3_catalogue" in j) j3Catalogue(j.j3_catalogue);
+  if ("j3" in j) j3Plugged(j.j3);
+  if ("part_state" in j) for (const [name, shown] of Object.entries(j.part_state)) j3Shown(name, shown);
+  if ("part_render" in j) j3Render(j.part_render.name, j.part_render.hex);
   if ("nfc" in j) $("nfcst").textContent = j.nfc ? `Tag ${j.nfc.uid}${j.nfc.text ? ` ("${j.nfc.text}")` : ""} held to the antenna.` : "No tag at the antenna.";
   if ("rfid" in j) $("rfidst").textContent = j.rfid.em4100 ? `Card ${j.rfid.em4100} held to the antenna.` : "No card at the antenna.";
   if ("battery" in j) { $("pct").value = j.battery.percent; $("pctv").textContent = `${j.battery.percent} %`; $("usb").checked = j.battery.usb; }
@@ -122,6 +126,119 @@ $("irsend").onclick = () => {
   }
   sendJson({ ir: { nec: { addr, cmd } } });
 };
+
+// ---- The expansion header J3: Espressif's virtual parts (parts.rs) ----------
+// The bridge keeps what is plugged in; the page sends the whole list anew.
+let j3Kinds = [], j3Positions = [], j3Now = [];
+const j3Kind = (id) => j3Kinds.find((k) => k.id === id);
+function j3Catalogue(c) {
+  j3Kinds = c.kinds; j3Positions = c.positions;
+  $("j3kind").replaceChildren(...j3Kinds.map((k) => new Option(k.label, k.id)));
+  j3PickKind();
+}
+// The positions each pin of the chosen kind may go on: analog ones only where the ADC reaches.
+function j3PickKind() {
+  const k = j3Kind($("j3kind").value);
+  if (!k) return;
+  const taken = j3Now.length;
+  $("j3name").value = k.id.replace(/[^a-z]/g, "").slice(0, 6) + (taken + 1);
+  // Free positions first, from EXP4 (EXP1-3 are kept for a C5 flasher).
+  const used = new Set(j3Now.flatMap((p) => Object.values(p.pins)));
+  const free = j3Positions.filter((p) => !used.has(p.pos) && p.pos >= 4);
+  $("j3pins").replaceChildren(...k.pins.map((pin, i) => {
+    const sel = document.createElement("select");
+    sel.dataset.pin = pin.name;
+    for (const p of j3Positions) if (!pin.analog || p.analog) sel.add(new Option(`EXP${p.pos} (GPIO${p.gpio})`, p.pos));
+    const pick = free.filter((p) => !pin.analog || p.analog)[i];
+    if (pick) sel.value = pick.pos;
+    const l = document.createElement("label");
+    l.append(`${pin.name} `, sel);
+    return l;
+  }));
+}
+$("j3kind").onchange = j3PickKind;
+$("j3plug").onclick = () => {
+  const name = $("j3name").value.trim();
+  const pins = {};
+  for (const s of $("j3pins").querySelectorAll("select")) pins[s.dataset.pin] = Number(s.value);
+  sendJson({ j3: [...j3Now, { name, kind: $("j3kind").value, pins }] });
+};
+function j3Plugged(list) {
+  j3Now = list;
+  $("j3st").textContent = list.length
+    ? `${list.length} part${list.length > 1 ? "s" : ""} on J3. Plugging one in or out restarts the Kode Dot.`
+    : "Nothing plugged in. Espressif's virtual parts: plugging one in or out restarts the Kode Dot.";
+  $("j3list").replaceChildren(...list.map(j3Item));
+  j3PickKind();
+}
+const partSend = (name, input) => sendJson({ part: { name, input } });
+function j3Item(p) {
+  const k = j3Kind(p.kind) || { label: p.kind, controls: [] };
+  const li = document.createElement("li");
+  li.id = `j3-${p.name}`;
+  const head = document.createElement("div");
+  head.className = "row";
+  const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = p.name;
+  const lab = document.createElement("span"); lab.className = "muted"; lab.textContent = k.label;
+  const out = document.createElement("button"); out.textContent = "Unplug";
+  out.onclick = () => sendJson({ j3: j3Now.filter((q) => q.name !== p.name) });
+  const gap = document.createElement("span"); gap.style.flex = "1";
+  head.append(nm, lab, gap, out);
+  const pins = document.createElement("div");
+  pins.className = "pins";
+  pins.textContent = Object.entries(p.pins).map(([pin, pos]) => `${pin}→EXP${pos}`).join("  ");
+  li.append(head, pins);
+  const buttons = document.createElement("div");
+  buttons.className = "row";
+  for (const c of k.controls) {
+    if (c.hold) {
+      const b = document.createElement("button"); b.textContent = c.hold;
+      b.onpointerdown = (e) => { b.setPointerCapture(e.pointerId); partSend(p.name, c.down); };
+      b.onpointerup = b.onpointercancel = () => partSend(p.name, c.up);
+      buttons.append(b);
+    } else if (c.tap) {
+      const b = document.createElement("button"); b.textContent = c.tap;
+      b.onclick = () => partSend(p.name, c.input);
+      buttons.append(b);
+    } else if (c.set) {
+      const row = document.createElement("div"); row.className = "row";
+      const l = document.createElement("span"); l.className = "muted"; l.textContent = c.label;
+      const r = document.createElement("input");
+      Object.assign(r, { type: "range", min: c.min, max: c.max, step: c.step, value: c.start });
+      const v = document.createElement("span"); v.className = "pins"; v.textContent = c.start;
+      r.oninput = () => { v.textContent = r.value; partSend(p.name, `set:${c.set}=${r.value}`); };
+      row.append(l, r, v);
+      li.append(row);
+    } else if (c.screen) {
+      const cv = document.createElement("canvas"); cv.width = 128; cv.height = 64;
+      li.append(cv);
+    }
+  }
+  if (buttons.childElementCount) li.append(buttons);
+  const shown = document.createElement("div"); shown.className = "shown";
+  li.append(shown);
+  return li;
+}
+function j3Shown(name, s) {
+  const li = $(`j3-${name}`);
+  if (!li) return;
+  const strip = Number(s.pixels) > 0
+    ? `<div class="strip">${Array.from({ length: Number(s.pixels) }, (_, i) => `<i style="background:${s[i] || "#000"}"></i>`).join("")}</div>` : "";
+  const text = Object.entries(s).filter(([key]) => !/^\d+$/.test(key)).map(([key, v]) => `${key}=${v}`).join("  ");
+  li.querySelector(".shown").innerHTML = strip + text.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+}
+// An SSD1306's picture: a bit a pixel, rows top to bottom, 16 bytes a row, MSB first.
+function j3Render(name, hex) {
+  const cv = $(`j3-${name}`)?.querySelector("canvas");
+  if (!cv) return;
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(128, 64);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) {
+    const byte = parseInt(hex.substr((y * 16 + (x >> 3)) * 2, 2), 16) || 0;
+    const on = (byte >> (7 - (x & 7))) & 1, o = (y * 128 + x) * 4;
+    img.data[o] = on ? 120 : 0; img.data[o + 1] = on ? 200 : 0; img.data[o + 2] = on ? 255 : 0; img.data[o + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
 
 // ---- The phone on the Kode Dot's Bluetooth (ble.rs, Bumble's virtual link) ----
 const bleSend = (cmd) => sendJson({ ble: cmd });

@@ -194,6 +194,9 @@ pub struct Launch {
     /// Does the C5 come up? Without it the P4's SDIO link finds no card, as
     /// on a board whose C5 is dead.
     pub wifi: bool,
+    /// What is plugged into the expansion header J3: esp-emu's board file
+    /// (`--cosim-board`), its `.wasm` parts beside it. None: nothing.
+    pub board: Option<PathBuf>,
 }
 
 /// What the page changes on the board itself, for its chips.
@@ -311,6 +314,9 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
         .args(["--console", "usb-jtag"]);
     if let Some(sd) = &cfg.sd {
         cmd.arg("--sd").arg(sd_arg(sd));
+    }
+    if let Some(board) = &cfg.board {
+        cmd.arg("--cosim-board").arg(board);
     }
     if let Some(sock) = &sock {
         cmd.arg("--hosted").arg(format!("bridge:host:{}", sock.display()));

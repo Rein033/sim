@@ -130,6 +130,20 @@
     min-height: 34px; max-height: 90px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; width: 100%; box-sizing: border-box; }
   #usblog { font: 11px/1.35 var(--mono); max-height: 110px; overflow: auto; white-space: pre-wrap; margin: 0; color: #cfcdc6; }
   #usbcard select { font: inherit; color: var(--text); background: #2c2e33; border: 1px solid var(--line); border-radius: 6px; }
+
+  /* ---- The expansion header J3: esp-emu's virtual parts (parts.rs) ---- */
+  #j3card select, #j3card input:not([type=range]) { font: inherit; color: var(--text); background: #2c2e33;
+    border: 1px solid var(--line); border-radius: 6px; }
+  #j3card .muted { color: var(--muted); font-size: 12px; }
+  #j3pins { flex-wrap: wrap; gap: 6px 10px; }
+  #j3pins label { font: 12px var(--mono); color: var(--muted); }
+  #j3list { list-style: none; margin: 8px 0 0; padding: 0; }
+  #j3list > li { border-top: 1px solid var(--line); padding: 8px 0 0; margin-top: 8px; }
+  #j3list .nm { font-weight: 600; } #j3list .pins { font: 11px var(--mono); color: var(--muted); }
+  #j3list .shown { font: 11px/1.4 var(--mono); color: #cfcdc6; overflow-wrap: anywhere; }
+  #j3list canvas { width: 256px; height: 128px; image-rendering: pixelated; background: #000; border-radius: 4px; }
+  #j3list .strip { display: flex; gap: 3px; flex-wrap: wrap; }
+  #j3list .strip i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid var(--line); }
 </style>
 </head>
 <body>
@@ -228,6 +242,15 @@
       <div class="row"><span style="flex:1"></span>
         <button id="nfchold" title="Holds the tag (a Type 2, NTAG-like) to the Kode Dot's NFC antenna">Hold</button>
         <button id="nfcaway" title="Takes the tag away">Take away</button></div>
+    </div>
+    <div class="card" id="j3card">
+      <h2>Expansion header (J3)</h2>
+      <div class="row muted" id="j3st">Nothing plugged in. Espressif's virtual parts: plugging one in or out restarts the Kode Dot.</div>
+      <div class="row"><select id="j3kind" aria-label="Part" style="flex:1"></select>
+        <input id="j3name" size="9" aria-label="Its name" title="Its name, for the console's part commands"></div>
+      <div class="row" id="j3pins"></div>
+      <div class="row"><span style="flex:1"></span><button id="j3plug" title="Plugs it into J3 at these positions">Plug in</button></div>
+      <ul id="j3list"></ul>
     </div>
     <div class="card" id="blecard">
       <h2>Phone (Bluetooth)</h2>
