@@ -198,7 +198,10 @@ impl Ir {
     /// The frames the app sends go to `sink` from a thread of their own.
     pub fn attach(cosim: &str, sink: Sink) -> io::Result<Ir> {
         let mut client = Client::connect(cosim, Duration::from_secs(10))?;
-        client.send(&register("kodedot-ir", &[Claim::Gpio { drive: 1 << PIN_RX, watch: 0, edge: 1 << PIN_TX }]))?;
+        client.send(&register(
+            "kodedot-ir",
+            &[Claim::Gpio { drive: 1 << PIN_RX, watch: 0, edge: 1 << PIN_TX, pwm: 0 }],
+        ))?;
         loop {
             match client.next_message()? {
                 None => return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the C5 left before answering")),

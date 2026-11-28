@@ -209,6 +209,14 @@
         <input id="ircmd" value="0x40BF" size="7" title="The NEC command, 16 bits (0x... or decimal)" aria-label="NEC command">
         <button id="irsend" title="Points a remote at the Kode Dot and presses it: the frame into its receiver">Send</button></div>
     </div>
+    <div class="card" id="rfidcard">
+      <h2>125 kHz card</h2>
+      <div class="row muted" id="rfidst">No card at the antenna.</div>
+      <div class="row"><span class="muted">EM4100 ID:</span><span style="flex:1"></span>
+        <input id="rfidid" value="0102030405" size="12" title="The card's ID: 10 hex digits" aria-label="EM4100 ID">
+        <button id="rfidhold" title="Holds the card to the Kode Dot's 125 kHz antenna">Hold</button>
+        <button id="rfidaway" title="Takes the card away">Take away</button></div>
+    </div>
     <div class="card console">
       <h2>Console</h2>
       <pre id="log"></pre>

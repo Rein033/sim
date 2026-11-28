@@ -211,6 +211,8 @@ pub enum Input {
     Mic(Vec<u8>),
     /// What the IMU and the magnetometer measure.
     Motion(Motion),
+    /// The 125 kHz card held to the antenna: its EM4100 ID, or none.
+    Rfid(Option<[u8; 5]>),
 }
 
 /// One running esp-emu: its process, its console, its control port and the
@@ -431,6 +433,10 @@ pub async fn launch(cfg: &Launch, on_line: Arc<dyn Fn(String) + Send + Sync>) ->
                     Ok(())
                 }
                 Input::Motion(m) => board.set_motion(m),
+                Input::Rfid(card) => {
+                    board.set_rfid_card(card);
+                    Ok(())
+                }
             };
         }
     });

@@ -11,6 +11,15 @@ the component kode-emu linked into a build for the emulator, is gone.
 
 ### Added
 
+- **A 125 kHz card held to the antenna.** kode-emu hears the front end's
+  carrier (its PWM on GPIO47) and, with a card held to it, plays an EM4100
+  tag's envelope into GPIO54's ADC, in Manchester at RF/64, which kode-sdk's
+  decoder reads: kode-sdk's `rfid_read` reads the ID. The window has a
+  **125 kHz card** to hold one, by its ID. Writing and emulating are not
+  modelled.
+- The cosim crate claims a pin's PWM (`Claim::Gpio`'s `pwm`, read back as
+  `PwmState`) and an ADC pad (`Claim::Analog`), and sets its voltage
+  (`analog_drive`) or plays a wave into it (`analog_wave`).
 - **The infrared, on the C5.** kode-emu reads the C5's emitters (IO24) over
   its `--cosim-tcp` and decodes what an app sends as NEC, on the console
   (`[kode-emu] IR out: ...`) and in the window's new **Infrared** card. The

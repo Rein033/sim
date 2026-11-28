@@ -66,6 +66,8 @@ struct Shared {
     gain: AtomicI32,
     codec: Mutex<Codec>,
     panel: Mutex<Panel>,
+    /// The card in front of the 125 kHz antenna, and its field.
+    rfid: Mutex<crate::rfid::Rfid>,
 }
 
 impl Shared {
@@ -117,7 +119,11 @@ impl Chips {
             drive: (1 << PIN_IOEXP_INT) | (1 << PIN_BUTTON_TOP) | (1 << PIN_NFC_IRQ),
             watch: 0,
             edge: 0,
+            // The 125 kHz front end's carrier: whether its field is on.
+            pwm: 1 << crate::rfid::PIN_CARRIER,
         }];
+        // Its demodulated envelope, what a card in the field makes of it.
+        claims.push(Claim::Analog { pin: crate::rfid::PIN_ENVELOPE });
         claims.extend(board.addrs().into_iter().map(|addr| Claim::I2c { addr, scl: SCL, sda: SDA }));
         claims.push(Claim::I2s { dout: Some(PIN_I2S_DOUT), din: Some(PIN_I2S_DIN) });
         claims.push(Claim::Dsi { vc: 0 });
@@ -151,6 +157,7 @@ impl Chips {
             gain: AtomicI32::new(0),
             codec: Mutex::new(Codec::new()),
             panel: Mutex::new(Panel::default()),
+            rfid: Mutex::new(crate::rfid::Rfid::default()),
         });
         // The pins the chips drive from power-on (the expander's INT at rest).
         shared.flush(&mut shared.board())?;
@@ -191,6 +198,9 @@ impl Chips {
                 p @ (Payload::UsbLink { .. } | Payload::UsbResult { .. }) => {
                     (self.shared.sink.lock().unwrap_or_else(PoisonError::into_inner))(Out::Usb(p));
                 }
+                Payload::PwmState { pin, period_ns, high_ns } if pin == crate::rfid::PIN_CARRIER => {
+                    self.shared.rfid.lock().unwrap_or_else(PoisonError::into_inner).pwm(period_ns, high_ns);
+                }
                 Payload::I2sFormat(f) => {
                     if let Some(rate) = self.shared.codec().format(f, now) {
                         (self.shared.sink.lock().unwrap_or_else(PoisonError::into_inner))(Out::MicRate(rate));
@@ -208,9 +218,14 @@ impl Chips {
             }
             self.shared.flush(&mut board)?;
             drop(board);
-            // Every message moves emulated time on: the receiver is kept fed.
+            // Every message moves emulated time on: the receiver is kept fed,
+            // and so is the 125 kHz envelope.
             if let Some(pcm) = self.shared.codec().supply(now) {
                 self.shared.sender.send(&i2s_in(&pcm))?;
+            }
+            let envelope = self.shared.rfid.lock().unwrap_or_else(PoisonError::into_inner).tick(now);
+            for msg in envelope {
+                self.shared.sender.send(&msg)?;
             }
         }
         Ok(())
@@ -246,6 +261,11 @@ impl Handle {
         let mut b = self.shared.board();
         b.set_battery(battery.percent, battery.usb);
         self.shared.flush(&mut b)
+    }
+
+    /// A 125 kHz card held to the antenna (its EM4100 ID), or taken away.
+    pub fn set_rfid_card(&self, card: Option<[u8; 5]>) {
+        self.shared.rfid.lock().unwrap_or_else(PoisonError::into_inner).set_card(card);
     }
 
     /// What the motion sensors measure.

@@ -20,9 +20,12 @@ pub use client::Client;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Claim {
     /// Pins it drives (exclusive), pins whose every transition it hears,
-    /// and pins whose transitions it hears in runs ([`Payload::GpioEdges`]):
-    /// a carrier or an LED strip's frame in a few messages.
-    Gpio { drive: u64, watch: u64, edge: u64 },
+    /// pins whose transitions it hears in runs ([`Payload::GpioEdges`]): a
+    /// carrier or an LED strip's frame in a few messages, and pins whose PWM
+    /// it hears as a period and a high time ([`Payload::PwmState`]).
+    Gpio { drive: u64, watch: u64, edge: u64, pwm: u64 },
+    /// The voltage on an ADC pad ([`analog_drive`], [`analog_wave`]).
+    Analog { pin: u8 },
     /// The device at this 7-bit address, on these two pads.
     I2c { addr: u8, scl: u8, sda: u8 },
     /// The audio device on these I2S data pads, named from the chip's end:
@@ -161,6 +164,13 @@ pub enum Payload {
         first_level: bool,
         widths_ns: Vec<u32>,
     },
+    /// What a PWM block puts on a pin (a [`Claim::Gpio`] `pwm` pin): its
+    /// period and how long it is high in one, or a period of 0 for none.
+    PwmState {
+        pin: u8,
+        period_ns: u64,
+        high_ns: u64,
+    },
     /// The USB host's port: a device is there (its pull-up is on and its
     /// bus reset over) or not; sent once the claim is in and on each change.
     UsbLink {
@@ -259,11 +269,14 @@ pub fn register(name: &str, claims: &[Claim]) -> Vec<u8> {
     for c in claims {
         let mut inner = vec![];
         match *c {
-            Claim::Gpio { drive, watch, edge } => {
+            Claim::Gpio { drive, watch, edge, pwm } => {
                 let mut g = vec![];
                 vf(&mut g, 1, drive);
                 if watch != 0 {
                     vf(&mut g, 2, watch);
+                }
+                if pwm != 0 {
+                    vf(&mut g, 3, pwm);
                 }
                 if edge != 0 {
                     vf(&mut g, 4, edge);
@@ -286,6 +299,11 @@ pub fn register(name: &str, claims: &[Claim]) -> Vec<u8> {
                     vf(&mut i2s, 4, p as u64);
                 }
                 ld(&mut inner, 17, &i2s);
+            }
+            Claim::Analog { pin } => {
+                let mut a = vec![];
+                vf(&mut a, 1, pin as u64);
+                ld(&mut inner, 5, &a);
             }
             Claim::Dsi { vc } => {
                 let mut dsi = vec![];
@@ -334,6 +352,36 @@ pub fn pulse_drive(at_ns: u64, pin: u8, first_level: bool, widths_ns: &[u32]) ->
     let mut out = vec![];
     vf(&mut out, 1, at_ns);
     ld(&mut out, 14, &p);
+    out
+}
+
+/// EmulatorMessage{sim_time_ns, analog_drive}: `millivolts` on ADC pad `pin`
+/// (claimed with [`Claim::Analog`]) from `at_ns`.
+pub fn analog_drive(at_ns: u64, pin: u8, millivolts: u32) -> Vec<u8> {
+    let mut a = vec![];
+    vf(&mut a, 1, pin as u64);
+    vf(&mut a, 2, u64::from(millivolts));
+    let mut out = vec![];
+    vf(&mut out, 1, at_ns);
+    ld(&mut out, 13, &a);
+    out
+}
+
+/// EmulatorMessage{sim_time_ns, analog_wave}: `millivolts[k]` on ADC pad
+/// `pin` from `at_ns + k * period_ns`, the last held until the next. At most
+/// 4096 voltages, and the pad keeps at most 4096 ahead of the clock.
+pub fn analog_wave(at_ns: u64, pin: u8, period_ns: u64, millivolts: &[u32]) -> Vec<u8> {
+    let mut mv = vec![];
+    for v in millivolts {
+        varint(&mut mv, u64::from(*v));
+    }
+    let mut w = vec![];
+    vf(&mut w, 1, pin as u64);
+    vf(&mut w, 2, period_ns);
+    ld(&mut w, 3, &mv);
+    let mut out = vec![];
+    vf(&mut out, 1, at_ns);
+    ld(&mut out, 42, &w);
     out
 }
 
@@ -468,6 +516,18 @@ pub fn decode(buf: &[u8]) -> Option<Message> {
             }
             36 => m.payload = Payload::Dsi(dsi_event(b)?),
             15 => m.payload = gpio_edges(b)?,
+            12 => {
+                let (mut pin, mut period_ns, mut high_ns) = (0u8, 0u64, 0u64);
+                for (n, v, _) in fields(b)? {
+                    match n {
+                        1 => pin = v as u8,
+                        2 => period_ns = v,
+                        3 => high_ns = v,
+                        _ => {}
+                    }
+                }
+                m.payload = Payload::PwmState { pin, period_ns, high_ns };
+            }
             43 => {
                 let f = fields(b)?;
                 let varint = |k: u32| f.iter().find(|x| x.0 == k).map_or(0, |x| x.1);
