@@ -13,6 +13,7 @@ use cosim::{gpio_drive, i2c_reply, i2s_in, register, Claim, Client, Payload};
 use kodedot_chips::{Battery, Board, Event, Motion, PIN_BUTTON_TOP, PIN_IOEXP_INT};
 
 use crate::audio::Codec;
+use crate::nfc;
 use crate::panel::{Panel, Shown};
 
 /// The board's I2C pads (kbsp_pins.h).
@@ -68,6 +69,9 @@ struct Shared {
     panel: Mutex<Panel>,
     /// The card in front of the 125 kHz antenna, and its field.
     rfid: Mutex<crate::rfid::Rfid>,
+    /// The NFC reader, and the level its IRQ line is driven at.
+    nfc: Mutex<nfc::St25r3916>,
+    nfc_irq: std::sync::atomic::AtomicBool,
 }
 
 impl Shared {
@@ -97,6 +101,10 @@ impl Shared {
         Ok(())
     }
 
+    fn nfc(&self) -> MutexGuard<'_, nfc::St25r3916> {
+        self.nfc.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn codec(&self) -> MutexGuard<'_, Codec> {
         self.codec.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -117,11 +125,14 @@ impl Chips {
         let mut board = Board::new();
         let mut claims = vec![Claim::Gpio {
             drive: (1 << PIN_IOEXP_INT) | (1 << PIN_BUTTON_TOP) | (1 << PIN_NFC_IRQ),
-            watch: 0,
+            // The NFC reader's chip select: where each of its accesses begins and ends.
+            watch: 1 << nfc::PIN_CS,
             edge: 0,
             // The 125 kHz front end's carrier: whether its field is on.
             pwm: 1 << crate::rfid::PIN_CARRIER,
         }];
+        // The NFC reader on its SPI, its chip select a GPIO the driver drives.
+        claims.push(Claim::Spi { cs: nfc::PIN_CS, clk: nfc::PIN_CLK, mosi: nfc::PIN_MOSI, miso: nfc::PIN_MISO });
         // Its demodulated envelope, what a card in the field makes of it.
         claims.push(Claim::Analog { pin: crate::rfid::PIN_ENVELOPE });
         claims.extend(board.addrs().into_iter().map(|addr| Claim::I2c { addr, scl: SCL, sda: SDA }));
@@ -158,6 +169,8 @@ impl Chips {
             codec: Mutex::new(Codec::new()),
             panel: Mutex::new(Panel::default()),
             rfid: Mutex::new(crate::rfid::Rfid::default()),
+            nfc: Mutex::new(nfc::St25r3916::default()),
+            nfc_irq: std::sync::atomic::AtomicBool::new(false),
         });
         // The pins the chips drive from power-on (the expander's INT at rest).
         shared.flush(&mut shared.board())?;
@@ -197,6 +210,23 @@ impl Chips {
                 }
                 p @ (Payload::UsbLink { .. } | Payload::UsbResult { .. }) => {
                     (self.shared.sink.lock().unwrap_or_else(PoisonError::into_inner))(Out::Usb(p));
+                }
+                Payload::Level { pin: nfc::PIN_CS, level } => {
+                    self.shared.nfc().select(!level);
+                }
+                Payload::Spi(r) => {
+                    let (mut answer, irq) = {
+                        let mut chip = self.shared.nfc();
+                        let answer = chip.transfer(&r.tx);
+                        (answer, chip.irq_line())
+                    };
+                    if r.rx_len > 0 {
+                        answer.resize(r.rx_len, 0);
+                        self.shared.sender.send(&cosim::spi_reply(r.id, &answer))?;
+                    }
+                    if irq != self.shared.nfc_irq.swap(irq, Ordering::SeqCst) {
+                        self.shared.sender.send(&gpio_drive(now, PIN_NFC_IRQ, irq))?;
+                    }
                 }
                 Payload::PwmState { pin, period_ns, high_ns } if pin == crate::rfid::PIN_CARRIER => {
                     self.shared.rfid.lock().unwrap_or_else(PoisonError::into_inner).pwm(period_ns, high_ns);
@@ -261,6 +291,11 @@ impl Handle {
         let mut b = self.shared.board();
         b.set_battery(battery.percent, battery.usb);
         self.shared.flush(&mut b)
+    }
+
+    /// An NFC tag held to the antenna, or taken away.
+    pub fn set_nfc_tag(&self, tag: Option<nfc::Tag>) {
+        self.shared.nfc().set_tag(tag);
     }
 
     /// A 125 kHz card held to the antenna (its EM4100 ID), or taken away.

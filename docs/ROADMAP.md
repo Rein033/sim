@@ -31,7 +31,7 @@ gone.
 | Console | the firmware's USB-Serial/JTAG through esp-emu's stdin and stdout, handed on 64 bytes at a time: esp-emu drops what overflows its receive FIFO. With the computer plugged in, through kodeOS's USB serial port instead, at USB's pace | [esp-emulator#86](https://github.com/espressif/esp-emulator/issues/86) |
 | Clock | set from the network, as on a board; with no network it stays unset | - |
 | 125 kHz RFID | kode-emu (`rfid.rs`): the carrier's PWM on GPIO47 says when the field is on, and an EM4100 card's envelope is played into GPIO54's ADC (`AnalogWave`); reading only, no writing or emulating | - |
-| NFC | absent, as on a board without it | the ST25R3916B on SPI, modelled by kode-emu |
+| NFC | kode-emu (`nfc.rs`): the ST25R3916B on SPI (its chip select a GPIO the driver drives, watched for each access's bounds) and an ISO 14443-3A Type 2 tag; reading a UID and NDEF only, no card emulation, no other tag types | - |
 
 ## Next releases
 

@@ -217,6 +217,17 @@
         <button id="rfidhold" title="Holds the card to the Kode Dot's 125 kHz antenna">Hold</button>
         <button id="rfidaway" title="Takes the card away">Take away</button></div>
     </div>
+    <div class="card" id="nfccard">
+      <h2>NFC tag</h2>
+      <div class="row muted" id="nfcst">No tag at the antenna.</div>
+      <div class="row"><span class="muted">UID:</span><span style="flex:1"></span>
+        <input id="nfcuid" value="04A1B2C3D4E5F6" size="16" title="The tag's UID: 4 or 7 bytes in hex" aria-label="NFC UID"></div>
+      <div class="row"><span class="muted">Text (NDEF):</span><span style="flex:1"></span>
+        <input id="nfctext" value="Hello from kode-emu" size="20" title="An NDEF text record in the tag, or nothing" aria-label="NDEF text"></div>
+      <div class="row"><span style="flex:1"></span>
+        <button id="nfchold" title="Holds the tag (a Type 2, NTAG-like) to the Kode Dot's NFC antenna">Hold</button>
+        <button id="nfcaway" title="Takes the tag away">Take away</button></div>
+    </div>
     <div class="card console">
       <h2>Console</h2>
       <pre id="log"></pre>

@@ -213,6 +213,24 @@ The window's **125 kHz card** holds one: type its 10-hex-digit ID and
 **Hold**, **Take away** to remove it. kode-sdk's `rfid_read` example reads it
 with TOP. Writing a T5577 and playing an ID as a tag are not modelled.
 
+## An NFC tag
+
+The Kode Dot's NFC reader is an ST25R3916B on SPI, which kode-sdk drives
+through ST's RFAL. kode-emu is that chip, as far as RFAL goes to read a tag:
+its identity, oscillator, regulators and field, the interrupt registers and
+the IRQ line, the FIFO, and the transmit commands. The chip select is a GPIO
+the driver drives by hand, so kode-emu watches it for where each access
+begins and ends. A transmission reaches an ISO 14443-3A Type 2 tag (an
+NTAG-like one): REQA and WUPA, anticollision and select at one or two
+cascade levels, HLTA, and READ of its pages, with an NDEF text record in
+them.
+
+The window's **NFC tag** holds one: a UID of 4 or 7 bytes in hex, a text if
+you want one, and **Hold**; **Take away** removes it. kode-sdk's `nfc_read`
+reads the UID with TOP and the text with BOT. Other tag types (Mifare
+Classic, Type 4), writing, and the reader emulating a card are not
+modelled.
+
 ## The microSD
 
 The slot holds a card: a card image on the Mac, by default
@@ -455,7 +473,7 @@ stop talking, not the cable go.
 | Light sleep | ✗ not in esp-emu 1.3.0 |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it and brings a magnet near; the chips answer in the scales the driver asked for (below) |
 | 125 kHz RFID | ✓ an EM4100 card held to the antenna (below) |
-| NFC | ✗ absent |
+| NFC | ✓ a Type 2 tag held to the reader (below) |
 | Console (USB-Serial/JTAG) | ✓ the terminal, the page and a serial port for kcli.py |
 | Wall clock (the P4's RTC) | ✓ set from the network, as on a board |
 | USB-OTG (dock port) | ✓ a device on a cable to a simulated computer: an app's TinyUSB runs as is, the page's "Computer (USB)" mounts its disk or reads its keyboard (below) |

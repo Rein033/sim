@@ -10,7 +10,8 @@
 //! `{"console_in": line}`, `{"power": "on"|"reset"}`, `{"sd": bool}`,
 //! `{"mic": bool}` (the Mac's microphone on or off, for every page),
 //! `{"ir": {"nec": {"addr": n, "cmd": n}}}` (a remote pointed at the Kode Dot),
-//! `{"rfid": {"em4100": "0102030405" | null}}` (a 125 kHz card held to it, or taken away).
+//! `{"rfid": {"em4100": "0102030405" | null}}` (a 125 kHz card held to it, or taken away),
+//! `{"nfc": {"uid": "04A1B2C3D4E5F6", "text": "..."} | null}` (an NFC tag held to it, or taken away).
 //! BOT and PAD_LEFT held together for [`RESET_HOLD`] reset the chip, as the
 //! board's reset circuit does.
 //!
@@ -248,18 +249,19 @@ pub struct Config {
 }
 
 /// MOTION's ten i32s.
-/// An EM4100 ID as a person types it: 10 hex digits, spaces and colons
-/// between them allowed.
-fn em4100_id(text: &str) -> Option<[u8; 5]> {
+/// Bytes as a person types them in hex: spaces, colons and dashes between
+/// them allowed.
+fn hex_bytes(text: &str) -> Option<Vec<u8>> {
     let digits: String = text.chars().filter(|c| !matches!(c, ' ' | ':' | '-')).collect();
-    if digits.len() != 10 {
+    if digits.is_empty() || !digits.len().is_multiple_of(2) {
         return None;
     }
-    let mut id = [0u8; 5];
-    for (i, b) in id.iter_mut().enumerate() {
-        *b = u8::from_str_radix(digits.get(2 * i..2 * i + 2)?, 16).ok()?;
-    }
-    Some(id)
+    (0..digits.len() / 2).map(|i| u8::from_str_radix(digits.get(2 * i..2 * i + 2)?, 16).ok()).collect()
+}
+
+/// An EM4100 ID as a person types it: 10 hex digits.
+fn em4100_id(text: &str) -> Option<[u8; 5]> {
+    hex_bytes(text)?.try_into().ok()
 }
 
 fn motion_of(p: &[u8]) -> Motion {
@@ -288,6 +290,8 @@ struct State {
     motion: Motion,
     /// The 125 kHz card held to the antenna: a new board is told it at boot.
     rfid: Option<[u8; 5]>,
+    /// The NFC tag held to the antenna, and what the page said it is.
+    nfc: Option<(crate::nfc::Tag, Value)>,
     pages: HashMap<u64, Page>,
     recent: VecDeque<String>,
     join: AutoJoin,
@@ -365,6 +369,7 @@ impl State {
             emu.input(Input::Battery(self.battery));
             emu.input(Input::Motion(self.motion));
             emu.input(Input::Rfid(self.rfid));
+            emu.input(Input::Nfc(self.nfc.as_ref().map(|(t, _)| t.clone())));
         }
     }
 
@@ -469,6 +474,7 @@ impl Bridge {
                 battery: Battery { percent: 80, usb: true },
                 motion: Motion::default(),
                 rfid: None,
+                nfc: None,
                 pages: HashMap::new(),
                 recent: VecDeque::new(),
                 join: AutoJoin::default(),
@@ -915,8 +921,31 @@ impl Bridge {
         st.broadcast_json(json!({"rfid": {"em4100": id}}));
     }
 
+    /// An NFC tag held to the antenna, or taken away: every page is told.
+    fn set_nfc_tag(&self, tag: Option<(crate::nfc::Tag, Value)>) {
+        let mut st = self.lock();
+        if let Some(emu) = &st.emu {
+            emu.input(Input::Nfc(tag.as_ref().map(|(t, _)| t.clone())));
+        }
+        let said = tag.as_ref().map_or(Value::Null, |(_, j)| j.clone());
+        st.nfc = tag;
+        st.broadcast_json(json!({"nfc": said}));
+    }
+
     /// A JSON message from a page.
     pub async fn from_page_json(self: &Arc<Self>, j: &Value) {
+        if let Some(n) = j.get("nfc") {
+            if n.is_null() {
+                self.set_nfc_tag(None);
+            } else {
+                let uid = n.get("uid").and_then(Value::as_str).and_then(hex_bytes);
+                let text = n.get("text").and_then(Value::as_str).filter(|t| !t.is_empty());
+                match uid.and_then(|u| crate::nfc::Tag::new(u, text)) {
+                    Some(tag) => self.set_nfc_tag(Some((tag, n.clone()))),
+                    None => self.line("[kode-emu] NFC: a tag's UID is 4 or 7 bytes, in hex"),
+                }
+            }
+        }
         if let Some(card) = j.get("rfid").and_then(|r| r.get("em4100")) {
             match card {
                 Value::Null => self.set_rfid_card(None),
