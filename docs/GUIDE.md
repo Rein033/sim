@@ -223,6 +223,15 @@ Dot's own time apart: some 14 KB a second, so a `kcli.py file-put` of a
 megabyte takes over a minute. Installs go through the mailbox, which does
 not use the console.
 
+With the computer plugged in on the page ("Computer (USB)"), kodeOS's dock
+console is a serial port on it, as on a computer at the charging base, and
+the console's input goes through that port instead: the terminal's, the
+page's and the serial port's for kcli.py. USB has flow control, so nothing
+is lost and it is some three times as fast (a 40 KB `file_put` in under a
+second). The output still comes from the USB-Serial/JTAG. An app that uses
+the USB for something else (a keyboard, a disk) has no serial port there,
+and the console goes back to the USB-Serial/JTAG.
+
 ## Installing apps
 
 With kodeOS running in one terminal, from another:
@@ -378,8 +387,9 @@ enumerates what answers: its descriptors, `SET_ADDRESS`,
 - a **keyboard** or a **mouse** has its reports decoded from its HID
   report descriptor: the text a computer would type, on a Spanish or a US
   layout, and the pointer's moves, buttons and wheel;
-- a **CDC-ACM** device (kodeOS's own dock console) is enumerated and left
-  alone.
+- a **CDC-ACM** serial port (kodeOS's own dock console) is opened as a
+  terminal opens one - its line coding, then DTR and RTS up - and the
+  console's input goes through it from then on (see the console, above).
 
 A restart of the Kode Dot finds the cable where it was and is enumerated
 again. Limits: transfers cross whole, with no bus timing (speeds are the

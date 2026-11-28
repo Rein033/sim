@@ -14,7 +14,14 @@
 //! - **HID keyboards and mice**: every active HID interface's Report
 //!   descriptor determines its input layouts, usages and Report IDs.
 //!   Keyboard usages retain the US and Spanish text translation; mouse
-//!   buttons, relative motion and absolute axes remain entirely virtual.
+//!   buttons, relative motion and absolute axes remain entirely virtual;
+//! - a **CDC-ACM serial port** (kodeOS's dock console): opened as a terminal
+//!   opens one (SET_LINE_CODING, then DTR and RTS up), and from then on the
+//!   console's input goes out through it, at USB's pace and with its flow
+//!   control, not through the USB-Serial/JTAG's 64-byte FIFO, which esp-emu
+//!   overruns (esp-emulator#86). What the port sends back is the console's
+//!   output again, which the USB-Serial/JTAG already gives: it is taken and
+//!   dropped, as a terminal nobody looks at would.
 //!
 //! It speaks the USB_* frames of [`crate::proto`], which were kemu's device
 //! controller's and are now [`crate::usblink`]'s. Everything here runs on one
@@ -24,6 +31,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -176,6 +184,8 @@ enum Ev {
     Cmd(Cmd),
     /// The firmware booted (again): the device is gone, the cable is where it was.
     Rebooted,
+    /// Console input, for the serial port.
+    Console(Vec<u8>),
 }
 
 /// Where the computer's frames go: the firmware's UART1, in kode-emu.
@@ -186,17 +196,29 @@ pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
 /// The handle the bridge keeps.
 pub struct UsbHost {
     tx: Sender<Ev>,
+    /// A CDC-ACM serial port is open: the console goes through it.
+    serial: Arc<AtomicBool>,
 }
 
 impl UsbHost {
     pub fn start(wire: Wire, emit: Emit) -> UsbHost {
         let (tx, rx) = mpsc::channel();
         let host = Host::new(rx, wire, emit);
+        let serial = host.serial.clone();
         std::thread::Builder::new()
             .name("usb-host".into())
             .spawn(move || host.run())
             .expect("a thread for the USB host");
-        UsbHost { tx }
+        UsbHost { tx, serial }
+    }
+
+    /// Console input through the device's serial port, if it has one open:
+    /// false, and nothing sent, when it has none (the USB-Serial/JTAG then).
+    pub fn console(&self, data: Vec<u8>) -> bool {
+        if !self.serial.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.tx.send(Ev::Console(data)).is_ok()
     }
 
     /// A frame from the firmware: USB_IN, USB_DEV or USB_ACK.
@@ -242,6 +264,9 @@ struct DeviceInfo {
     configuration: u8,
     interfaces: Vec<usbconfig::Interface>,
     interface_errors: BTreeMap<u8, String>,
+    /// The CDC-ACM pair, once opened: its communications interface and its
+    /// data interface's bulk OUT endpoint.
+    serial: Option<(u8, u8)>,
 }
 
 struct HidInterface {
@@ -342,6 +367,8 @@ enum Stage {
     Keyboard,
     Mouse,
     Hid,
+    /// A CDC-ACM serial port, open.
+    Serial,
     Ejected,
     Failed,
 }
@@ -356,6 +383,7 @@ impl Stage {
             Stage::Keyboard => "keyboard",
             Stage::Mouse => "mouse",
             Stage::Hid => "hid",
+            Stage::Serial => "serial",
             Stage::Ejected => "ejected",
             Stage::Failed => "failed",
         }
@@ -407,7 +435,16 @@ struct Host {
     /// Another snapshot is owed: it was thinned.
     owed: bool,
     started: Instant,
+    /// Shared with [`UsbHost`]: a serial port is open.
+    serial: Arc<AtomicBool>,
+    /// Console input waiting for the serial port.
+    console: VecDeque<Vec<u8>>,
 }
+
+/// SET_LINE_CODING's 7 bytes: 115200 baud, one stop bit, no parity, 8 bits.
+const LINE_CODING: [u8; 7] = [0x00, 0xC2, 0x01, 0x00, 0, 0, 8];
+/// SET_CONTROL_LINE_STATE's wValue: DTR and RTS up, the port open.
+const LINE_DTR_RTS: u8 = 0x03;
 
 impl Host {
     fn new(rx: Receiver<Ev>, wire: Wire, emit: Emit) -> Host {
@@ -444,6 +481,8 @@ impl Host {
             published: None,
             owed: false,
             started: Instant::now(),
+            serial: Arc::new(AtomicBool::new(false)),
+            console: VecDeque::new(),
         }
     }
 
@@ -454,6 +493,10 @@ impl Host {
         loop {
             if let Some(c) = self.cmds.pop_front() {
                 self.command(c);
+                continue;
+            }
+            if let Some(data) = self.console.pop_front() {
+                self.type_in(&data);
                 continue;
             }
             match self.rx.recv_timeout(Duration::from_millis(200)) {
@@ -543,6 +586,11 @@ impl Host {
             }
             Ev::Dev(..) => {}
             Ev::Cmd(c) => self.cmds.push_back(c),
+            Ev::Console(data) => {
+                if self.dev.serial.is_some() {
+                    self.console.push_back(data);
+                }
+            }
             Ev::Rebooted => {
                 self.pullup = false;
                 self.restarting = true;
@@ -563,7 +611,13 @@ impl Host {
         let ejected = self.stage == Stage::Ejected && self.cable;
         if matches!(
             self.stage,
-            Stage::Enumerating | Stage::Mounted | Stage::Keyboard | Stage::Mouse | Stage::Hid | Stage::Failed
+            Stage::Enumerating
+                | Stage::Mounted
+                | Stage::Keyboard
+                | Stage::Mouse
+                | Stage::Hid
+                | Stage::Serial
+                | Stage::Failed
         ) {
             self.say(format!("{why}: the computer lets go of the device"));
         }
@@ -587,7 +641,26 @@ impl Host {
         self.closed_hid_endpoints.clear();
         self.dead.clear();
         self.error.clear();
+        self.close_serial();
         self.publish(true);
+    }
+
+    /// The serial port is no more: the console goes back to the USB-Serial/JTAG.
+    fn close_serial(&mut self) {
+        self.serial.store(false, Ordering::SeqCst);
+        self.console.clear();
+    }
+
+    /// Console input out through the serial port, as the app takes it.
+    fn type_in(&mut self, data: &[u8]) {
+        let Some((_, ep)) = self.dev.serial else {
+            return;
+        };
+        match self.bulk_out(ep, data) {
+            Ok(()) => {}
+            Err(UsbErr::Detached) => self.gone("the device went away"),
+            Err(e) => self.say(format!("the serial port did not take {} bytes: {e}", data.len())),
+        }
     }
 
     fn command(&mut self, c: Cmd) {
@@ -624,6 +697,7 @@ impl Host {
                     self.closed_hid_endpoints.clear();
                     self.dead.clear();
                     self.error.clear();
+                    self.close_serial();
                     self.publish(true);
                 }
             }
@@ -756,6 +830,9 @@ impl Host {
     }
 
     fn device_class(&self) -> &'static str {
+        if self.dev.serial.is_some() && self.capabilities() == (false, false) && self.dev.ep_in == 0 {
+            return "serial";
+        }
         if self.dev.interfaces.iter().filter(|i| i.alternate == 0).count() > 1 || self.capabilities() == (true, true) {
             "composite"
         } else {
@@ -1115,9 +1192,35 @@ impl Host {
                 self.say(self.error.clone());
             }
         } else if capabilities == (false, false) {
-            self.say("no driver for the active USB interfaces; the device stays plugged in".into());
+            match cdc_pair(&self.dev.interfaces) {
+                Some((comm, _, ep_out)) => self.open_serial(comm, ep_out)?,
+                None => self.say("no driver for the active USB interfaces; the device stays plugged in".into()),
+            }
         }
         Ok(())
+    }
+
+    /// Open the CDC-ACM port as a terminal does: its line coding, then DTR
+    /// and RTS up. From then on the console goes through it.
+    fn open_serial(&mut self, comm: u8, ep_out: u8) -> Result<(), UsbErr> {
+        let opened = self
+            .control_write([0x21, 0x20, 0, 0, comm, 0, LINE_CODING.len() as u8, 0], &LINE_CODING)
+            .and_then(|()| self.control_write([0x21, 0x22, LINE_DTR_RTS, 0, comm, 0, 0, 0], &[]));
+        match opened {
+            Ok(()) => {
+                self.dev.serial = Some((comm, ep_out));
+                self.stage = Stage::Serial;
+                self.serial.store(true, Ordering::SeqCst);
+                self.say(format!("a serial port (CDC-ACM, interface {comm}): the console goes through it"));
+                Ok(())
+            }
+            Err(UsbErr::Detached) => Err(UsbErr::Detached),
+            Err(e) => {
+                self.say(format!("the serial port did not open: {e}"));
+                self.dev.interface_errors.insert(comm, format!("CDC-ACM did not open: {e}"));
+                Ok(())
+            }
+        }
     }
 
     fn parse_config(&mut self, bytes: &[u8]) -> Result<(), UsbErr> {
@@ -1132,8 +1235,12 @@ impl Host {
             .cloned()
             .collect();
         storage.sort_by_key(|i| i.number);
+        let serial = cdc_pair(&self.dev.interfaces);
         for interface in self.dev.interfaces.iter().filter(|i| {
-            i.alternate == 0 && i.class.0 != usbconfig::CLASS_HID && i.class != (usbconfig::CLASS_MSC, 6, 0x50)
+            i.alternate == 0
+                && i.class.0 != usbconfig::CLASS_HID
+                && i.class != (usbconfig::CLASS_MSC, 6, 0x50)
+                && !serial.is_some_and(|(comm, data, _)| i.number == comm || i.number == data)
         }) {
             self.dev
                 .interface_errors
@@ -1686,6 +1793,23 @@ enum Key {
     None,
 }
 
+/// The CDC-ACM pair among the active interfaces: its communications
+/// interface (2/2), its data interface (0x0A) and that one's bulk OUT endpoint.
+fn cdc_pair(interfaces: &[usbconfig::Interface]) -> Option<(u8, u8, u8)> {
+    let active = || interfaces.iter().filter(|i| i.alternate == 0);
+    let comm = active().find(|i| i.class.0 == CLASS_CDC && i.class.1 == CDC_ACM)?;
+    let data = active().find(|i| i.class.0 == CLASS_CDC_DATA)?;
+    let bulk =
+        |input| data.endpoints.iter().find(move |e| e.input() == input && e.transfer() == usbconfig::TRANSFER_BULK);
+    bulk(true)?;
+    Some((comm.number, data.number, bulk(false)?.address))
+}
+
+/// CDC's communications class and its abstract control model, and its data class.
+const CLASS_CDC: u8 = 0x02;
+const CDC_ACM: u8 = 0x02;
+const CLASS_CDC_DATA: u8 = 0x0A;
+
 fn class_name(i: (u8, u8, u8)) -> &'static str {
     match i {
         (0x08, ..) => "mass storage",
@@ -2162,6 +2286,35 @@ mod tests {
         configuration: Option<Vec<u8>>,
         reports: BTreeMap<u8, Vec<u8>>,
         flushed: u32,
+        /// A CDC-ACM data OUT endpoint: what reaches it is the serial port's.
+        serial_out: Option<u8>,
+        serial: Vec<u8>,
+    }
+
+    /// kodeOS's dock console as TinyUSB presents it: a CDC-ACM pair,
+    /// communications (2/2/1, notification IN 0x83) and data (0x0A, bulk IN
+    /// 0x81 and OUT 0x02).
+    fn cdc_config() -> Vec<u8> {
+        let mut c = vec![9, 2, 0, 0, 2, 1, 0, 0x80, 50];
+        c.extend_from_slice(&[9, 4, 0, 0, 1, 2, 2, 1, 4]);
+        c.extend_from_slice(&[5, 0x24, 0, 0x20, 1]);
+        c.extend_from_slice(&[5, 0x24, 1, 0, 1]);
+        c.extend_from_slice(&[4, 0x24, 2, 2]);
+        c.extend_from_slice(&[5, 0x24, 6, 0, 1]);
+        c.extend_from_slice(&[7, 5, 0x83, 3, 8, 0, 16]);
+        c.extend_from_slice(&[9, 4, 1, 0, 2, 0x0A, 0, 0, 0]);
+        c.extend_from_slice(&[7, 5, 0x02, 2, 64, 0, 0]);
+        c.extend_from_slice(&[7, 5, 0x81, 2, 64, 0, 0]);
+        let length = (c.len() as u16).to_le_bytes();
+        c[2..4].copy_from_slice(&length);
+        c
+    }
+
+    fn cdc_fake() -> Fake {
+        let mut f = Fake::new(vec![]);
+        f.configuration = Some(cdc_config());
+        f.serial_out = Some(0x02);
+        f
     }
 
     fn msc_config() -> Vec<u8> {
@@ -2203,6 +2356,8 @@ mod tests {
                 configuration: None,
                 reports: BTreeMap::new(),
                 flushed: 0,
+                serial_out: None,
+                serial: vec![],
             }
         }
 
@@ -2230,6 +2385,10 @@ mod tests {
                 proto::USB_BUS => vec![(proto::USB_DEV, vec![DEV_PULLUP, 0, 0, 0])],
                 proto::USB_SETUP => self.setup(p),
                 proto::USB_OUT if p[0] == 0 => vec![],
+                proto::USB_OUT if Some(p[0]) == self.serial_out => {
+                    self.serial.extend_from_slice(&p[1..]);
+                    vec![(proto::USB_ACK, [&[p[0]][..], &((p.len() - 1) as u32).to_le_bytes()].concat())]
+                }
                 proto::USB_OUT => {
                     let ep = p[0];
                     let mut r = vec![(proto::USB_ACK, [&[ep][..], &((p.len() - 1) as u32).to_le_bytes()].concat())];
@@ -2423,8 +2582,9 @@ mod tests {
         let s2 = snaps.clone();
         let emit: Emit = Arc::new(move |j| s2.lock().unwrap().push(j));
         let host = Host::new(rx, wire, emit);
+        let serial = host.serial.clone();
         std::thread::spawn(move || host.run());
-        Rig { host: UsbHost { tx }, fake, snaps, wired }
+        Rig { host: UsbHost { tx, serial }, fake, snaps, wired }
     }
 
     impl Rig {
@@ -2470,6 +2630,55 @@ mod tests {
         assert_eq!(setups[0][1], 6, "GET_DESCRIPTOR first");
         assert!(setups.iter().any(|s| s[1] == 5 && s[2] == 1), "SET_ADDRESS 1");
         assert!(setups.iter().any(|s| s[1] == 9 && s[2] == 1), "SET_CONFIGURATION 1");
+    }
+
+    #[test]
+    fn a_cdc_console_is_opened_as_a_terminal_opens_a_serial_port() {
+        let r = rig(cdc_fake());
+        assert!(!r.host.console(b"before".to_vec()), "no port before the cable is in");
+        r.host.command(Cmd::Plug);
+        let u = r.stage("serial");
+        assert_eq!(u["device"]["class"], "serial");
+        assert_eq!(u["interfaces"][0]["error"], "");
+        assert_eq!(u["interfaces"][1]["error"], "");
+        let w = r.wired.lock().unwrap();
+        let setups: Vec<&Vec<u8>> = w.iter().filter(|f| f.0 == proto::USB_SETUP).map(|f| &f.1).collect();
+        let line_coding = setups.iter().position(|s| s[0] == 0x21 && s[1] == 0x20 && s[4] == 0 && s[6] == 7);
+        let line_state = setups.iter().position(|s| s[0] == 0x21 && s[1] == 0x22 && s[2] == 3 && s[4] == 0);
+        assert!(line_coding.is_some(), "SET_LINE_CODING on interface 0");
+        assert!(line_state > line_coding, "then SET_CONTROL_LINE_STATE, DTR and RTS up");
+    }
+
+    #[test]
+    fn console_input_goes_out_the_cdc_port_whole_and_in_order() {
+        let r = rig(cdc_fake());
+        r.host.command(Cmd::Plug);
+        r.stage("serial");
+        let mut sent = b"help\n".to_vec();
+        assert!(r.host.console(b"help\n".to_vec()));
+        let payload: Vec<u8> = (0..20_000u32).map(|i| (i % 251) as u8).collect();
+        assert!(r.host.console(payload.clone()));
+        sent.extend(&payload);
+        let t0 = Instant::now();
+        while r.fake.lock().unwrap().serial.len() < sent.len() {
+            assert!(t0.elapsed() < Duration::from_secs(20), "the port took {}", r.fake.lock().unwrap().serial.len());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(r.fake.lock().unwrap().serial, sent);
+    }
+
+    #[test]
+    fn with_no_cdc_port_or_the_cable_out_the_console_is_not_the_usb_s() {
+        let r = rig(Fake::new(volume(4)));
+        r.host.command(Cmd::Plug);
+        r.stage("mounted");
+        assert!(!r.host.console(b"help\n".to_vec()), "a disk is no serial port");
+        let r = rig(cdc_fake());
+        r.host.command(Cmd::Plug);
+        r.stage("serial");
+        r.host.command(Cmd::Unplug);
+        r.stage("no_cable");
+        assert!(!r.host.console(b"help\n".to_vec()), "the cable is out");
     }
 
     #[test]

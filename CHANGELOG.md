@@ -9,6 +9,17 @@ change how kode-emu is used, and says so here.
 One build: the image a Kode Dot runs is the one the emulator runs. kemu,
 the component kode-emu linked into a build for the emulator, is gone.
 
+### Added
+
+- **The console goes through kodeOS's USB serial port** when the computer is
+  plugged in on the page. kode-emu's computer opens kodeOS's dock console (a
+  CDC-ACM port) as a terminal does, and the console's input - the terminal's,
+  the page's, the serial port's for kcli.py - goes through it, with USB's
+  flow control: nothing lost, and some three times as fast as the
+  USB-Serial/JTAG (a 40 KB `file_put` in 0.9 s). Without that port (the
+  cable out, or an app that is a keyboard or a disk) it is the
+  USB-Serial/JTAG, as before.
+
 ### Changed
 
 - **`kode-emu build` builds as for the board, always.** Nothing is linked

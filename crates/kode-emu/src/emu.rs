@@ -559,12 +559,6 @@ impl Emu {
         }
     }
 
-    pub fn console_in(&self, line: &str) {
-        let mut data = line.as_bytes().to_vec();
-        data.push(b'\n');
-        self.console_bytes(&data);
-    }
-
     /// Console input, any bytes: esp-emu's stdin, the USB-Serial/JTAG's
     /// receive side, as the board's USB-C takes it from a computer. Paced a
     /// FIFO at a time (esp-emulator#86).

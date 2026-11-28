@@ -113,7 +113,9 @@ function onJson(j) {
 
 const USB_STAGE = {
   no_cable: "no cable", waiting: "cable plugged in: nothing answers", enumerating: "enumerating…",
-  mounted: "mounted", keyboard: "keyboard", ejected: "ejected: the cable can come out now", failed: "failed",
+  mounted: "mounted", keyboard: "keyboard", mouse: "mouse", hid: "keyboard and mouse",
+  serial: "serial port: the console goes through it",
+  ejected: "ejected: the cable can come out now", failed: "failed",
 };
 let usbCable = false;
 

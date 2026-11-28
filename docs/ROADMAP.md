@@ -26,8 +26,8 @@ gone.
 | The C5's infrared and 32 kHz crystal; light sleep | missing in esp-emu | [esp-emulator#54](https://github.com/espressif/esp-emulator/issues/54) |
 | esp-emu's source and terms | - | [esp-emulator#10](https://github.com/espressif/esp-emulator/issues/10) |
 | IMU, magnetometer | `kodedot-chips` (QMI8658A, QMC5883P) posed from the page (`MOTION`); no FIFO or IMU events | - |
-| USB-OTG (the USB-C port) | esp-emu (1.3.0): the firmware's own TinyUSB on the P4's full-speed USB-OTG, in every binary; kode-emu is the computer on the cable over the co-simulation's USB host (`--usb-host cosim`, `usblink.rs`): mass storage, keyboards and mice; a CDC-ACM device (kodeOS's dock console) is enumerated and left alone. No isochronous (UVC) | - |
-| Console | the firmware's USB-Serial/JTAG through esp-emu's stdin and stdout, handed on 64 bytes at a time: esp-emu drops what overflows its receive FIFO | [esp-emulator#86](https://github.com/espressif/esp-emulator/issues/86) |
+| USB-OTG (the USB-C port) | esp-emu (1.3.0): the firmware's own TinyUSB on the P4's full-speed USB-OTG, in every binary; kode-emu is the computer on the cable over the co-simulation's USB host (`--usb-host cosim`, `usblink.rs`): mass storage, keyboards and mice, and a CDC-ACM serial port (kodeOS's dock console), which the console's input then goes through. No isochronous (UVC) | - |
+| Console | the firmware's USB-Serial/JTAG through esp-emu's stdin and stdout, handed on 64 bytes at a time: esp-emu drops what overflows its receive FIFO. With the computer plugged in, through kodeOS's USB serial port instead, at USB's pace | [esp-emulator#86](https://github.com/espressif/esp-emulator/issues/86) |
 | Clock | set from the network, as on a board; with no network it stays unset | - |
 | NFC, RFID | absent, as on a board without them | not asked for: nothing to see on a desk |
 

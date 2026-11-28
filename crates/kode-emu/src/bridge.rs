@@ -922,8 +922,20 @@ impl Bridge {
 
     /// A line typed at the console (the page's, the terminal's).
     pub fn console_in(&self, line: &str) {
+        let mut data = line.as_bytes().to_vec();
+        data.push(b'\n');
+        self.console_bytes(&data);
+    }
+
+    /// Console input, any bytes: through the device's USB serial port when
+    /// it has one open (kodeOS's dock console), as a computer on its cable
+    /// would type into it, else through the USB-Serial/JTAG.
+    pub fn console_bytes(&self, data: &[u8]) {
+        if self.usb.get().is_some_and(|u| u.console(data.to_vec())) {
+            return;
+        }
         if let Some(emu) = self.lock().running_emu() {
-            emu.console_in(line);
+            emu.console_bytes(data);
         }
     }
 
@@ -937,9 +949,7 @@ impl Bridge {
         let me = self.clone();
         tokio::spawn(async move {
             while let Ok(data) = s.read().await {
-                if let Some(emu) = me.lock().running_emu() {
-                    emu.console_bytes(&data);
-                }
+                me.console_bytes(&data);
             }
         });
         Ok(())
