@@ -23,7 +23,7 @@ gone.
 | I2S (speaker, microphone) | esp-emu; kode-emu is the ES8311's audio end. Since 1.1.0 the word clock's edges reach only a consumer that watches GPIO 37 ([esp-emulator#52](https://github.com/espressif/esp-emulator/issues/52)) | - |
 | microSD (SDMMC slot 0) | esp-emu (1.1.0, `--sd`); no card in or out while it runs, so the page's switch restarts the Kode Dot | removing a card at run time |
 | ESP32-C5 over SDIO (WiFi, BLE) | esp-emu (1.1.0): Kode's kode_slave_c5 in a second esp-emu, `--hosted`; esp-emu's open soft AP "kode-emu" | - |
-| The C5's infrared | the C5's RMT, in esp-emu; kode-emu reads IO24's edges over the C5's `--cosim-tcp` (NEC decoded) and plays a remote's frames into IO23. kodeOS's `ir_rx` does not arm the C5's receiver yet | - |
+| The C5's infrared | the C5's RMT, in esp-emu; kode-emu reads IO24's edges over the C5's `--cosim-tcp` (NEC decoded) and plays a remote's frames into IO23 | - |
 | The C5's 32 kHz crystal; light sleep | missing in esp-emu | [esp-emulator#54](https://github.com/espressif/esp-emulator/issues/54) |
 | esp-emu's source and terms | - | [esp-emulator#10](https://github.com/espressif/esp-emulator/issues/10) |
 | IMU, magnetometer | `kodedot-chips` (QMI8658A, QMC5883P) posed from the page (`MOTION`); no FIFO or IMU events | - |

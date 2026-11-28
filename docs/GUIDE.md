@@ -188,10 +188,11 @@ its IO23. kode-emu is what is in front of it, over the C5's own
   (`[kode-emu] IR out: NEC addr=0x0004 cmd=0x0008`) and in the window's
   **Infrared** card. A frame that is not NEC is said as its marks.
 - **A remote pointed at the Kode Dot**: the card's **Send** plays a NEC
-  frame into IO23, as the TSOP gives it (low through each mark). kodeOS
-  does not hear it yet: its `ir_rx` never asks the C5 to arm its receiver
-  here. esp-emu's own `ir_nec_rx` test app, built for the C5, decodes the
-  same frame.
+  frame into IO23, as the TSOP gives it (low through each mark). An app
+  that listens (`kode_ir_receive()`, the IR remote app) hears it: kode-sdk's
+  `ir_remote` example learns the key with TOP and sends it back with BOT.
+  The console's `ir_rx` only reports what the receiver hears while it is
+  armed, and it does not arm it itself: an app's listen does.
 
 The clock is set as on a board: from the network, once kodeOS is on one.
 With no network (`--no-internet`, a review's), the clock stays unset and
@@ -433,7 +434,7 @@ stop talking, not the cable go.
 | microSD | ✓ esp-emu's SDMMC, a card image on the Mac kept across runs; "SD card in" on the page restarts with the slot changed |
 | ESP32-C5: WiFi, scans and joins, the vault | ✓ Kode's C5 firmware in a second esp-emu, over ESP-Hosted; one open network, `kode-emu`, joined for you the first time; `--forward` for inbound ports |
 | ESP32-C5: BLE | ~ it comes up and advertises; nothing on the Mac connects to it yet |
-| The C5's infrared | ~ what an app sends is decoded; a remote's frames reach the receiver, which kodeOS's `ir_rx` does not arm yet (below) |
+| The C5's infrared | ✓ what an app sends is decoded, and a remote's keys reach the receiver (below) |
 | The C5's 32 kHz crystal | ✗ |
 | JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |
 | Light sleep | ✗ not in esp-emu 1.3.0 |

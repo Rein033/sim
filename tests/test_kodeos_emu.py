@@ -457,21 +457,29 @@ async def test_what_kodeos_sends_through_the_infrared_comes_back_decoded(exe, ko
         await k.stop()
 
 
-@pytest.mark.xfail(reason="kodeOS's ir_rx never asks the C5 to arm its receiver here (a C5 built with a log "
-                          "in kode_ir.c sees no KIR_REQ_ARM); esp-emu's C5 RMT takes the same frame on "
-                          "its own test app", strict=False)
-async def test_a_remote_pointed_at_the_kode_dot_is_heard_by_kodeos(exe, kodeos, tmp_path):
-    """A remote's NEC frame, played into the C5's receiver (IO23, as the
-    TSOP gives it), is what kodeOS says it heard."""
-    k = await boot(exe, tmp_path, kodeos)
+@pytest.fixture(scope="module")
+def ir_remote(exe, kode_sdk):
+    return firmware(exe, kode_sdk / "examples" / "ir_remote", sdk=kode_sdk)
+
+
+async def test_a_remote_s_key_is_learned_and_sent_back_by_kode_sdk_s_ir_remote(exe, ir_remote, tmp_path):
+    """kode-sdk's ir_remote, as a person uses it: TOP listens (a capture, as
+    kode_ir_receive() asks AO_Ir for one), a remote's NEC frame played into
+    the C5's receiver is learned, and BOT sends it back out of the emitters,
+    where kode-emu reads it."""
+    k = await boot(exe, tmp_path, ir_remote)
     try:
-        await joined_and_ready(k)
-        _, until = heard_from(k)
-        await k.console_in("ir_rx ms=8000")
-        for _ in range(3):
-            await asyncio.sleep(1)
-            await k.send_json({"ir": {"nec": {"addr": 0x00FF, "cmd": 0x40BF}}})
-        heard = await until(r"^>\|ir=rx", 20)
-        assert "nec=1 addr=0x00ff cmd=0x40bf symbols=34" in heard.lower(), heard
+        await console_line(k, r"ir_remote up;", 60)
+        await click(k, kd.BTN_TOP)
+        await console_line(k, r"ir_remote listening for", 30)
+        # The capture asks for the C5's link and waits for it: the receiver
+        # is armed once it is up.
+        await console_line(k, r"kdrv\.radio link up", 90)
+        await asyncio.sleep(2)
+        await k.send_json({"ir": {"nec": {"addr": 0x00FF, "cmd": 0x40BF}}})
+        await console_line(k, r"learned NEC addr=0x00FF cmd=0x40BF", 30)
+        await click(k, kd.BTN_BOT)
+        await console_line(k, r"\[kode-emu\] IR out: NEC addr=0x00ff cmd=0x40bf", 30)
+        no_panic(k)
     finally:
         await k.stop()
