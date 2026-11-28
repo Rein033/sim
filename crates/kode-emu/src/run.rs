@@ -239,6 +239,19 @@ async fn serve(
 mod tests {
     use super::*;
 
+    /// The saved flash once it is free: a child another test forks holds the
+    /// lock's descriptor until its exec, so a moment is given it to let go.
+    fn free_flash(merged: &Path) -> (PathBuf, std::fs::File) {
+        (0..100)
+            .find_map(|_| {
+                saved_flash(merged).ok().or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    None
+                })
+            })
+            .expect("the flash is free")
+    }
+
     #[test]
     fn a_project_s_saved_flash_outlives_its_next_build_until_the_build_changes() {
         let work = std::env::temp_dir().join(format!("kode-emu-test-{}-flash", std::process::id()));
@@ -247,17 +260,17 @@ mod tests {
         let merged = out.join("merged-binary.bin");
         std::fs::write(&merged, b"build one").unwrap();
 
-        let (flash, lock) = saved_flash(&merged).unwrap();
+        let (flash, lock) = free_flash(&merged);
         drop(lock);
         assert_eq!(flash, work.join("flash.bin")); // beside the build, not in it
         assert_eq!(std::fs::read(&flash).unwrap(), b"build one"); // seeded from it
         std::fs::write(&flash, b"build one, an app installed").unwrap(); // esp-emu wrote it back
 
         std::fs::write(&merged, b"build one").unwrap(); // built again, the same
-        assert_eq!(std::fs::read(saved_flash(&merged).unwrap().0).unwrap(), b"build one, an app installed");
+        assert_eq!(std::fs::read(free_flash(&merged).0).unwrap(), b"build one, an app installed");
 
         std::fs::write(&merged, b"build two").unwrap(); // the build changed: a new flash
-        assert_eq!(std::fs::read(saved_flash(&merged).unwrap().0).unwrap(), b"build two");
+        assert_eq!(std::fs::read(free_flash(&merged).0).unwrap(), b"build two");
         std::fs::remove_dir_all(&work).unwrap();
     }
 
@@ -275,16 +288,7 @@ mod tests {
         assert!(e.contains("flash.bin") && e.contains("--save-state"), "{e}");
         assert_eq!(std::fs::read(&flash).unwrap(), b"build one, an app installed"); // not seeded over
         drop(held);
-        // Free once the first lets go - give a child another test forks,
-        // which holds the descriptor until its exec, a moment to let go too.
-        let again = (0..100)
-            .find_map(|_| {
-                saved_flash(&merged).ok().or_else(|| {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                    None
-                })
-            })
-            .expect("the flash is free again");
+        let again = free_flash(&merged); // free once the first lets go
         assert_eq!(std::fs::read(again.0).unwrap(), b"build two");
         std::fs::remove_dir_all(&work).unwrap();
     }

@@ -105,6 +105,7 @@ function onJson(j) {
   if ("sd" in j) $("sdin").checked = !!j.sd;
   if ("usb" in j) usbPanel(j.usb);
   if ("ir" in j && j.ir.sent) $("irsent").textContent = `Sent: ${j.ir.sent.said}`;
+  if ("rfid" in j) $("rfidst").textContent = j.rfid.em4100 ? `Card ${j.rfid.em4100} held to the antenna.` : "No card at the antenna.";
   if ("battery" in j) { $("pct").value = j.battery.percent; $("pctv").textContent = `${j.battery.percent} %`; $("usb").checked = j.battery.usb; }
 }
 
@@ -119,6 +120,17 @@ $("irsend").onclick = () => {
   }
   sendJson({ ir: { nec: { addr, cmd } } });
 };
+
+// ---- A 125 kHz card held to the antenna (an EM4100 tag) --------------------
+$("rfidhold").onclick = () => {
+  const id = $("rfidid").value.replace(/[\s:-]/g, "");
+  if (!/^[0-9a-fA-F]{10}$/.test(id)) {
+    $("rfidst").textContent = "An EM4100 ID is 10 hex digits.";
+    return;
+  }
+  sendJson({ rfid: { em4100: id } });
+};
+$("rfidaway").onclick = () => sendJson({ rfid: { em4100: null } });
 
 // ---- The computer on the USB cable ---------------------------------------
 // usbhost.rs enumerates, mounts and types; this only shows it and asks.

@@ -18,6 +18,7 @@ mod ir;
 mod panel;
 mod proto;
 mod review;
+mod rfid;
 mod run;
 mod sdcard;
 mod serial;

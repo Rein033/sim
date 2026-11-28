@@ -198,6 +198,21 @@ The clock is set as on a board: from the network, once kodeOS is on one.
 With no network (`--no-internet`, a review's), the clock stays unset and
 kodeOS asks for the time, as a new board would.
 
+## A 125 kHz card
+
+The Kode Dot's 125 kHz front end drives its carrier out of GPIO47 (an LEDC
+PWM) and reads the demodulated envelope on GPIO54, ADC2, at 80 kSPS.
+kode-emu hears the carrier as the PWM's state and, while it is on and a card
+is held to the antenna, plays that card's envelope into the ADC: an EM4100
+tag loading the field in Manchester at RF/64, a 64-bit frame (nine ones, ten
+rows of four ID bits with their parity, four column parities, a zero) every
+32.8 ms, kept some 200 ms ahead of the chip's clock. kode-sdk's own decoder
+reads it, as it does a card on the board.
+
+The window's **125 kHz card** holds one: type its 10-hex-digit ID and
+**Hold**, **Take away** to remove it. kode-sdk's `rfid_read` example reads it
+with TOP. Writing a T5577 and playing an ID as a tag are not modelled.
+
 ## The microSD
 
 The slot holds a card: a card image on the Mac, by default
@@ -439,7 +454,8 @@ stop talking, not the cable go.
 | JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |
 | Light sleep | ✗ not in esp-emu 1.3.0 |
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it and brings a magnet near; the chips answer in the scales the driver asked for (below) |
-| NFC, 125 kHz RFID | ✗ absent |
+| 125 kHz RFID | ✓ an EM4100 card held to the antenna (below) |
+| NFC | ✗ absent |
 | Console (USB-Serial/JTAG) | ✓ the terminal, the page and a serial port for kcli.py |
 | Wall clock (the P4's RTC) | ✓ set from the network, as on a board |
 | USB-OTG (dock port) | ✓ a device on a cable to a simulated computer: an app's TinyUSB runs as is, the page's "Computer (USB)" mounts its disk or reads its keyboard (below) |

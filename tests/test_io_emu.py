@@ -87,3 +87,24 @@ async def test_the_same_binary_as_the_board_runs_with_the_board_s_chips(exe, kod
         no_panic(k)
     finally:
         await k.stop()
+
+
+async def test_a_125_khz_card_held_to_the_antenna_is_read_by_kode_sdk_s_rfid_read(exe, kode_sdk, tmp_path):
+    """The 125 kHz front end, as kode-sdk's rfid_read uses it: TOP turns the
+    carrier on (an LEDC PWM on GPIO47) and reads the demodulated envelope on
+    GPIO54's ADC; kode-emu's EM4100 card in the field loads it in
+    Manchester at RF/64, and the ID comes back."""
+    fw = firmware(exe, kode_sdk / "examples" / "rfid_read", sdk=kode_sdk)
+    k = await boot(exe, tmp_path, fw)
+    try:
+        await console_line(k, r"rfid_read up;", 60)
+        await k.send_json({"rfid": {"em4100": "0102030405"}})
+        await click(k, kd.BTN_TOP)
+        await console_line(k, r"rfid_read tag 0102030405, read at RF/64", 30)
+        await k.send_json({"rfid": {"em4100": None}})
+        await click(k, kd.BTN_TOP)
+        await console_line(k, r"rfid_read no tag in", 30)
+        no_panic(k)
+    finally:
+        await k.stop()
+

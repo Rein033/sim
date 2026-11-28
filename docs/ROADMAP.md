@@ -30,7 +30,8 @@ gone.
 | USB-OTG (the USB-C port) | esp-emu (1.3.0): the firmware's own TinyUSB on the P4's full-speed USB-OTG, in every binary; kode-emu is the computer on the cable over the co-simulation's USB host (`--usb-host cosim`, `usblink.rs`): mass storage, keyboards and mice, and a CDC-ACM serial port (kodeOS's dock console), which the console's input then goes through. No isochronous (UVC) | - |
 | Console | the firmware's USB-Serial/JTAG through esp-emu's stdin and stdout, handed on 64 bytes at a time: esp-emu drops what overflows its receive FIFO. With the computer plugged in, through kodeOS's USB serial port instead, at USB's pace | [esp-emulator#86](https://github.com/espressif/esp-emulator/issues/86) |
 | Clock | set from the network, as on a board; with no network it stays unset | - |
-| NFC, RFID | absent, as on a board without them | not asked for: nothing to see on a desk |
+| 125 kHz RFID | kode-emu (`rfid.rs`): the carrier's PWM on GPIO47 says when the field is on, and an EM4100 card's envelope is played into GPIO54's ADC (`AnalogWave`); reading only, no writing or emulating | - |
+| NFC | absent, as on a board without it | the ST25R3916B on SPI, modelled by kode-emu |
 
 ## Next releases
 

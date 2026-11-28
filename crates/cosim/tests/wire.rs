@@ -10,7 +10,7 @@ fn hex(b: &[u8]) -> String {
 #[test]
 fn a_registration_claims_pins_and_i2c_addresses() {
     let claims = vec![
-        Claim::Gpio { drive: (1 << 29) | (1 << 6) | (1 << 35), watch: 0, edge: 0 },
+        Claim::Gpio { drive: (1 << 29) | (1 << 6) | (1 << 35), watch: 0, edge: 0, pwm: 0 },
         Claim::I2c { addr: 0x30, scl: 5, sda: 4 },
         Claim::I2c { addr: 0x20, scl: 5, sda: 4 },
     ];
@@ -155,7 +155,7 @@ fn a_usb_link_and_a_usb_result_are_read_back() {
 
 #[test]
 fn a_gpio_claim_asks_for_a_pin_s_edges_in_runs() {
-    let claims = vec![Claim::Gpio { drive: 1 << 23, watch: 0, edge: 1 << 24 }];
+    let claims = vec![Claim::Gpio { drive: 1 << 23, watch: 0, edge: 1 << 24, pwm: 0 }];
     assert_eq!(hex(&register("ir", &claims)), "22140801120269721a0c0a0a08808080042080808008");
 }
 
@@ -179,4 +179,24 @@ fn a_pin_s_edges_are_read_back_packed_or_not() {
         assert_eq!(m.sim_time_ns, 1000);
         assert_eq!(m.payload, Payload::GpioEdges { pin: 24, first_level: true, widths_ns: vec![13_000, 13_000] });
     }
+}
+
+#[test]
+fn a_claim_can_ask_for_a_pin_s_pwm_and_put_a_voltage_on_a_pad() {
+    let claims = vec![Claim::Gpio { drive: 0, watch: 0, edge: 0, pwm: 1 << 47 }, Claim::Analog { pin: 54 }];
+    assert_eq!(hex(&register("rfid", &claims)), "221c08011204726669641a0c0a0a080018808080808080201a042a020836");
+}
+
+#[test]
+fn a_voltage_is_held_or_played_as_a_wave() {
+    assert_eq!(hex(&analog_drive(5000, 54, 1650)), "0888276a05083610f20c");
+    assert_eq!(hex(&analog_wave(0, 54, 256_000, &[1450, 1850])), "0800d2020c08361080d00f1a04aa0bba0e");
+}
+
+#[test]
+fn a_pin_s_pwm_is_read_back() {
+    let raw = [0x08, 0xd8, 0x36, 0x62, 0x08, 0x08, 0x2f, 0x10, 0xc0, 0x3e, 0x18, 0xa0, 0x1f];
+    let m = decode(&raw).unwrap();
+    assert_eq!(m.sim_time_ns, 7000);
+    assert_eq!(m.payload, Payload::PwmState { pin: 47, period_ns: 8000, high_ns: 4000 });
 }

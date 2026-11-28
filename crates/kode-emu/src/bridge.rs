@@ -9,7 +9,8 @@
 //! BUTTONS, BATTERY, and PCM_IN for the codec's microphone), and JSON
 //! `{"console_in": line}`, `{"power": "on"|"reset"}`, `{"sd": bool}`,
 //! `{"mic": bool}` (the Mac's microphone on or off, for every page),
-//! `{"ir": {"nec": {"addr": n, "cmd": n}}}` (a remote pointed at the Kode Dot).
+//! `{"ir": {"nec": {"addr": n, "cmd": n}}}` (a remote pointed at the Kode Dot),
+//! `{"rfid": {"em4100": "0102030405" | null}}` (a 125 kHz card held to it, or taken away).
 //! BOT and PAD_LEFT held together for [`RESET_HOLD`] reset the chip, as the
 //! board's reset circuit does.
 //!
@@ -247,6 +248,20 @@ pub struct Config {
 }
 
 /// MOTION's ten i32s.
+/// An EM4100 ID as a person types it: 10 hex digits, spaces and colons
+/// between them allowed.
+fn em4100_id(text: &str) -> Option<[u8; 5]> {
+    let digits: String = text.chars().filter(|c| !matches!(c, ' ' | ':' | '-')).collect();
+    if digits.len() != 10 {
+        return None;
+    }
+    let mut id = [0u8; 5];
+    for (i, b) in id.iter_mut().enumerate() {
+        *b = u8::from_str_radix(digits.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(id)
+}
+
 fn motion_of(p: &[u8]) -> Motion {
     let v = |i: usize| i32::from_le_bytes([p[4 * i], p[4 * i + 1], p[4 * i + 2], p[4 * i + 3]]);
     Motion { accel_mg: [v(0), v(1), v(2)], gyro_mdps: [v(3), v(4), v(5)], mag_mg: [v(6), v(7), v(8)], temp_dc: v(9) }
@@ -271,6 +286,8 @@ struct State {
     battery: Battery,
     /// What the page last said the motion sensors measure: a new board is told it at boot.
     motion: Motion,
+    /// The 125 kHz card held to the antenna: a new board is told it at boot.
+    rfid: Option<[u8; 5]>,
     pages: HashMap<u64, Page>,
     recent: VecDeque<String>,
     join: AutoJoin,
@@ -347,6 +364,7 @@ impl State {
         if let Some(emu) = &self.emu {
             emu.input(Input::Battery(self.battery));
             emu.input(Input::Motion(self.motion));
+            emu.input(Input::Rfid(self.rfid));
         }
     }
 
@@ -450,6 +468,7 @@ impl Bridge {
                 mic_rate: 48000,
                 battery: Battery { percent: 80, usb: true },
                 motion: Motion::default(),
+                rfid: None,
                 pages: HashMap::new(),
                 recent: VecDeque::new(),
                 join: AutoJoin::default(),
@@ -885,8 +904,29 @@ impl Bridge {
         }
     }
 
+    /// A 125 kHz card held to the antenna, or taken away: every page is told.
+    fn set_rfid_card(&self, card: Option<[u8; 5]>) {
+        let mut st = self.lock();
+        st.rfid = card;
+        if let Some(emu) = &st.emu {
+            emu.input(Input::Rfid(card));
+        }
+        let id = card.map(|c| c.iter().map(|b| format!("{b:02X}")).collect::<String>());
+        st.broadcast_json(json!({"rfid": {"em4100": id}}));
+    }
+
     /// A JSON message from a page.
     pub async fn from_page_json(self: &Arc<Self>, j: &Value) {
+        if let Some(card) = j.get("rfid").and_then(|r| r.get("em4100")) {
+            match card {
+                Value::Null => self.set_rfid_card(None),
+                Value::String(hex) => match em4100_id(hex) {
+                    Some(id) => self.set_rfid_card(Some(id)),
+                    None => self.line(&format!("[kode-emu] RFID: {hex:?} is not an EM4100 ID (10 hex digits)")),
+                },
+                _ => {}
+            }
+        }
         if let Some(nec) = j.get("ir").and_then(|i| i.get("nec")) {
             let field = |k| nec.get(k).and_then(Value::as_u64).and_then(|v| u16::try_from(v).ok());
             if let (Some(addr), Some(cmd)) = (field("addr"), field("cmd")) {
@@ -1175,6 +1215,15 @@ pub(crate) fn truthy(v: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_em4100_id_is_ten_hex_digits_as_a_person_types_them() {
+        assert_eq!(em4100_id("0102030405"), Some([1, 2, 3, 4, 5]));
+        assert_eq!(em4100_id("ab:cd:ef 01-23"), Some([0xAB, 0xCD, 0xEF, 0x01, 0x23]));
+        assert_eq!(em4100_id("01020304"), None, "too short");
+        assert_eq!(em4100_id("010203040G"), None, "not hex");
+        assert_eq!(em4100_id("01020304050"), None, "too long");
+    }
 
     #[test]
     fn a_c5_with_an_empty_vault_is_joined_to_the_simulator_s_network() {
