@@ -1,23 +1,21 @@
-"""A stand-in for esp-emu: the same flags, the same UART1 socket, a console.
+"""A stand-in for esp-emu running a Kode Dot's board binary: the same flags, a console.
 
-On connect it says HELLO and paints a 2x2 white square at (0,0). Console
-input arrives as CONSOLE_IN frames, as kemu takes it: "crash" dies like a
-panic, "spam N" prints N long lines, "reboot" boots again as a panic's reboot does, "cut N" sends the
-start of an FB_PACKED that promises N bytes and never ends (what a reset
-leaves on the wire), "poweroff" sends POWER_OFF, "flood N" sends N whole-screen FB_RECTs,
-"count N" takes the next N raw bytes and reports their CRC, "ping" and
-'install src="terminal" dst=app size= crc32= run= [name=]' answer as KodeOS does (the
-ready behind a prompt and its erase, an ack per chunk, the CRC checked;
-FAKE_INSTALL_REFUSE makes it refuse, $FAKE_INSTALL_SLOW seconds of erase
-before the ready), "key MODS KEY" (decimal) sends a keyboard report, anything else is echoed.
-The USB-C port has a keyboard on it, over the co-simulation's USB host (esp-emu 1.3.0):
+Its console is the USB-Serial/JTAG's, esp-emu's stdin and stdout: bytes on
+stdin are taken as they come. "crash" dies like a panic, "spam N" prints N
+long lines, "reboot" boots again as a panic's reboot does, "poweroff" asks
+the charger to cut the battery (BQ25896 BATFET_DIS, which powers the board
+off only with no USB in), "flood N" sends N whole screens over DSI, "count N"
+takes the next N raw bytes and reports their CRC, "ping" answers as
+KodeOS does, "key MODS KEY" (decimal) sends a keyboard report,
+"mouse B X Y W" a mouse's, anything else is echoed ("echo: LINE").
+The USB port has a keyboard on it, over the co-simulation's USB host (esp-emu 1.3.0):
 once a consumer claims the port it is attached, and it answers the host's transfers as a
-boot keyboard's TinyUSB would. Every other frame from the Mac is printed as "rx <type> <len>".
-Like kodeOS, every boot prints its "Project name:" (kodeos); an
-install with run=on reboots into the app ("Project name: app", or
+boot keyboard's TinyUSB would.
+Like kodeOS, every boot prints its "Project name:" (kodeos); a boot that
+adopts an app from the mailbox runs it ("Project name: app", or
 $FAKE_APP_NAME), whose console echoes; BOT held 0.6 s in the app goes home
 to kodeos, as the SDK's CONFIG_KODEOS_HOME_HOLD does.
---cosim-tcp takes the board's chips as esp-emu 1.0 does: it answers a
+--cosim-tcp takes the board's chips as esp-emu does: it answers a
 Register with a RegisterAck (esp32p4, accepted), prints each pin driven as
 "gpio PIN LEVEL", and when the expander's INT (GPIO 6) goes low it reads
 the expander's input register over I2C, as kodeOS does, to see BOT. The
@@ -28,9 +26,11 @@ claim prints "fake: i2s dout D din I"; "play N" sends them the transmit
 format (48 kHz, 2 slots, 16 bits) and N frames of 1000 left, -1 right;
 "rxformat RATE CH BITS" sends the receive format and from then a heartbeat
 every 10 ms; "i2sstat" prints "i2s_in frames F peak P", what the chips fed
-the receiver and its left slot's loudest sample.
+the receiver and its left slot's loudest sample. Every boot with the chips
+attached tells them of the reset (ChipReset), and paints the panel over DSI:
+its format, sleep out and display on, and a white 2x2 square at (0,0).
 --control-tcp answers "ping" and "reset" with "ok"; a reset prints
-"fake: reset" and says HELLO again, as a firmware booting would. Its
+"fake: reset" and boots again. Its
 "read-region OFFSET LENGTH FILE" reads the flash's partition table (the
 --firmware file's, or kode-sdk's with app_pending at 0x1A00000; none with
 $FAKE_NO_MAILBOX) and "write-region OFFSET FILE" writes the flash, printed
@@ -43,10 +43,7 @@ With --chip esp32c5 it is the C5 instead: it listens on the socket its
 --hosted bridge:slave:PATH names (as esp-emu's slave does, for the P4 to
 connect to), prints "fake c5: up" and waits to be stopped; its launches
 are lines in $FAKE_LAUNCH_LOG.c5.
-With $FAKE_BOARD_IMAGE it is a firmware built for the board: no kemu, so no
-HELLO and nothing on UART1; each line on its stdin (the USB-Serial/JTAG
-console) is printed back as "stdin: LINE".
-Each launch appends a line to $FAKE_LAUNCH_LOG. It exits once UART1's
+Each launch appends a line to $FAKE_LAUNCH_LOG. It exits once the chips'
 client has gone, unless $FAKE_OUTLIVE_UART (then it runs on, as esp-emu
 does, until it is stopped).
 """
@@ -79,13 +76,6 @@ async def main() -> int:
             f.write(" ".join(args) + "\n")
     if c5_too:
         return await c5(args)
-    host, port = args[args.index("--uart1-tcp") + 1].rsplit(":", 1)
-    conn: asyncio.Future = asyncio.get_running_loop().create_future()
-
-    async def on_client(reader, writer):
-        if not conn.done():
-            conn.set_result((reader, writer))
-
     await asyncio.sleep(float(os.environ.get("FAKE_SLOW_START", "0")))   # a slow boot
 
     mode = ["kodeos"]
@@ -135,12 +125,11 @@ async def main() -> int:
             print(f"!N 4431 kaos.appmgr dev app '{app_name}' v1 adopted from the mailbox", flush=True)
             mode[0] = app_name
         print(f"I (629) app_init: Project name:     {mode[0]}", flush=True)
-        if os.environ.get("FAKE_BOARD_IMAGE"):
-            return                      # no kemu: no HELLO, nothing on UART1
-        _, boot_writer = await conn
-        boot_writer.write(kd.encode(kd.HELLO, struct.pack("<HHH", 1, 410, 502)))
-        boot_writer.write(kd.encode(kd.FB_RECT, struct.pack("<HHHH", 0, 0, 2, 2) + b"\xff\xff" * 4))
-        await boot_writer.drain()
+        if chips["writer"] is None:
+            return
+        to_chips(ld(9, b""))                                   # ChipReset
+        paint()
+        await chips["writer"].drain()
 
     if "--control-tcp" in args:
         chost, cport = args[args.index("--control-tcp") + 1].rsplit(":", 1)
@@ -240,6 +229,21 @@ async def main() -> int:
             out.append((num, v))
         return out
 
+    def paint():
+        """The panel over DSI: its format (410x502 RGB565), sleep out, display
+        on, and two rows whose first two pixels are white."""
+        to_chips(ld(36, ld(2, vf(1, 1) + vf(2, 410) + vf(3, 502) + vf(4, 1))))
+        for dcs in (0x11, 0x29):
+            to_chips(ld(36, ld(1, vf(1, 0x05) + ld(2, bytes([dcs, 0])))))
+        rows = bytearray(410 * 2 * 2)
+        for y in range(2):
+            rows[y * 820:y * 820 + 4] = b"\xff\xff\xff\xff"
+        to_chips(ld(36, ld(3, vf(1, 1) + vf(2, 0) + vf(3, 2) + ld(4, bytes(rows)))))
+
+    def flood_screen():
+        """One whole screen over DSI."""
+        to_chips(ld(36, ld(3, vf(1, 2) + vf(2, 0) + vf(3, 502) + ld(4, bytes(410 * 502 * 2)))))
+
     def to_chips(msg):
         topic = b"@tcp:1"
         frame = struct.pack("<H", len(topic)) + topic + msg
@@ -318,19 +322,20 @@ async def main() -> int:
                 if fut is not None and not fut.done():
                     fut.set_result((bool(r.get(2, 0)), bytes(r.get(3, b""))))
 
+    gone = loop.create_future()
+
     async def serve_chips(creader, cwriter):
         try:
             await on_chips(creader, cwriter)
         except (asyncio.IncompleteReadError, ConnectionError):
             chips["writer"] = None
+        if not gone.done():
+            gone.set_result(None)
 
     if "--cosim-tcp" in args:
         khost, kport = args[args.index("--cosim-tcp") + 1].rsplit(":", 1)
         await asyncio.start_server(serve_chips, khost, int(kport))
 
-    # The simulator uses UART availability as its startup boundary.
-    # The control and chip listeners must be ready by then.
-    server = await asyncio.start_server(on_client, host, int(port))
     print("fake: up", flush=True)
     if os.environ.get("FAKE_CRASH_AFTER"):
         async def crash_later():
@@ -338,15 +343,7 @@ async def main() -> int:
             print("Guru Meditation Error: Core 0 panic'ed", flush=True)
             os._exit(1)
         asyncio.create_task(crash_later())
-    reader, writer = await conn
     await boot()
-
-    if os.environ.get("FAKE_BOARD_IMAGE"):
-        async def board_console():
-            # A board image's console is its USB-Serial/JTAG: esp-emu's stdin.
-            while line := await asyncio.to_thread(sys.stdin.readline):
-                print(f"stdin: {line.rstrip()}", flush=True)
-        asyncio.get_running_loop().create_task(board_console())
 
     kbd_config = bytes([9, 2, 34, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 1, 3, 1, 1, 0, 9, 0x21, 0x11, 1, 0, 1, 0x22, 63, 0,
                         7, 5, 0x81, 3, 8, 0, 10])
@@ -429,38 +426,21 @@ async def main() -> int:
         else:
             usb["reports"].setdefault(ep, []).append(data)
 
-    async def uart():
-        d = kd.Decoder()
-        while data := await reader.read(65536):
-            for t, p in d.feed(data):
-                if t == kd.CONSOLE_IN:
-                    console.put_nowait(p)
-                else:
-                    print(f"rx {t} {len(p)}" + (f" {p.hex()}" if t == kd.TIME else ""), flush=True)
+    async def usb_serial_jtag():
+        """esp-emu's stdin: the console's bytes, as they come."""
+        while data := await asyncio.to_thread(sys.stdin.buffer.read1, 65536):
+            console.put_nowait(data)
+
+    async def until_the_chips_go():
+        await gone
         console.put_nowait(None)
 
-    asyncio.create_task(uart())
+    asyncio.create_task(usb_serial_jtag())
+    asyncio.create_task(until_the_chips_go())
     pending = b""
     counting = 0
-    install = None                     # [size, crc, got, acked] while an install streams
-    run_after = False
     while (chunk := await console.get()) is not None:
         pending += chunk
-        if install is not None:
-            size, crc, got, acked = install
-            take, pending = pending[:size - len(got)], pending[size - len(got):]
-            got += take
-            while acked < len(got) // 4096:
-                print(">|ack", flush=True)
-                acked += 1
-            install[3] = acked
-            if len(got) == size:
-                ok = zlib.crc32(bytes(got)) == crc
-                print(">ok" if ok else ">err code=3 msg=crc", flush=True)
-                install = None
-                if ok and run_after:
-                    loop.call_later(0.3, lambda: asyncio.ensure_future(go(app_name)))
-            continue
         if counting:
             if len(pending) >= counting:
                 data, pending = pending[:counting], pending[counting:]
@@ -474,10 +454,9 @@ async def main() -> int:
                 continue
             if line == "crash":
                 print("Guru Meditation Error: Core 0 panic'ed", flush=True)
-                return 1
-            if line == "poweroff":
-                writer.write(kd.encode(kd.POWER_OFF))
-                await writer.drain()
+                os._exit(1)     # now: asyncio.run would wait for the thread reading stdin
+            if line == "poweroff":                         # the BQ25896's BATFET_DIS
+                loop.create_task(i2c(0x6B, [0x09, 0x20], 0))
             elif line.startswith("play ") and chips["writer"]:   # N frames to the speaker
                 n = int(line.split()[1])
                 to_chips(vf(1, sim_ns()) + ld(29, vf(2, 48000) + vf(3, 2) + vf(4, 16)))
@@ -517,36 +496,18 @@ async def main() -> int:
                 usb_in(endpoint, prefix + struct.pack("Bbbb", buttons, x, y, wheel))
                 if chips["writer"] is not None:
                     await chips["writer"].drain()
-            elif line.startswith("cut "):                    # N: a frame a reset cuts short
-                writer.write(b"KD" + struct.pack("<BI", 0x12, int(line.split()[1])) + bytes(4))
-                await writer.drain()
-                print("cut", flush=True)
             elif line == "reboot":                           # a panic's: nobody asked for it
                 print("fake: reboot", flush=True)
                 await boot()
-            elif line.startswith("flood "):
-                full = kd.encode(kd.FB_RECT, struct.pack("<HHHH", 0, 0, 410, 502) + bytes(410 * 502 * 2))
+            elif line.startswith("flood ") and chips["writer"]:
                 for _ in range(int(line.split()[1])):
-                    writer.write(full)
-                    await writer.drain()
+                    flood_screen()
+                    await chips["writer"].drain()
                 print("flooded", flush=True)
             elif line == "ping":
                 print("kode> ping", flush=True)
                 print(">|pong", flush=True)
                 print(">ok", flush=True)
-            elif line.startswith("install "):                # KodeOS's: src=terminal dst=app ...
-                f = dict(kv.split("=", 1) for kv in line.split()[1:])
-                if os.environ.get("FAKE_INSTALL_REFUSE") or (f.get("src"), f.get("dst")) != ('"terminal"', "app"):
-                    print(">err code=5 msg=install", flush=True)
-                    continue
-                if "name" in f:
-                    print(f'>|evicted name={f["name"]} kept=off', flush=True)
-                await asyncio.sleep(float(os.environ.get("FAKE_INSTALL_SLOW", "0")))   # a slow erase
-                print("kode> \r\x1b[K>|ready chunk=4096", flush=True)
-                install = [int(f["size"]), int(f["crc32"]), bytearray(), 0]
-                run_after = f.get("run") == "on"
-                pending = b""          # residue before the ready, as kodeOS drains it
-                break
             elif line.startswith("i2cw "):                   # ADDR REG BYTE..., hex
                 addr, reg, *data = (int(x, 16) for x in line.split()[1:])
 
@@ -567,10 +528,10 @@ async def main() -> int:
                 break
             else:
                 print(f"echo: {line}", flush=True)
-    server.close()
     if os.environ.get("FAKE_OUTLIVE_UART"):
-        await asyncio.sleep(3600)       # as esp-emu does: its UART1's client gone, it runs on
-    return 0
+        await asyncio.sleep(3600)       # as esp-emu does: its client gone, it runs on
+    sys.stdout.flush()
+    os._exit(0)
 
 
 if __name__ == "__main__":

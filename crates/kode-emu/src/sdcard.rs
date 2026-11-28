@@ -1,8 +1,8 @@
 //! The microSD card in the simulated Kode Dot's slot: a card image on the Mac.
 //!
-//! kemu's card model answers the SD protocol; its blocks are here, in a raw
-//! image file, read and written as the firmware asks over UART1 (SD_READ,
-//! SD_WRITE, SD_DATA). The image is a card as cards come formatted - an MBR
+//! esp-emu's SDMMC host has it in slot 0 (`--sd`) and answers the SD
+//! protocol; this makes the image and holds it for one emulator at a time.
+//! The image is a card as cards come formatted - an MBR
 //! and one FAT32 partition from sector 2048 - so the Mac can open it too:
 //! `diskutil image attach card.img` while the simulator is not running.
 

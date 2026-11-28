@@ -92,13 +92,13 @@ async def put_file(k, until, path, data):
             ack = await until(r"^>\|ack|^>err")
             assert ack.startswith(">|ack"), ack
     done = await until(r"^>ok|^>err", 30)
-    assert done.startswith(">ok"), done
+    assert done.startswith(">ok"), done + "\n" + "\n".join(k.console[-25:])
 
 
 async def test_kodeos_reaches_its_ui(exe, kodeos, tmp_path):
     k = await boot(exe, tmp_path, kodeos)
     try:
-        await frame_where(k, lambda t, p: t == kd.HELLO, 30)
+        await frame_where(k, lambda t, p: t == kd.PANEL and p[0] == 1, 60)   # the panel lit: it booted
         screen = Screen()
         await collect(k, screen, 25)
         assert screen.lit_fraction() > 0.05, f"{screen.rects} rects, {screen.lit_fraction():.3f} lit"
@@ -114,7 +114,7 @@ async def test_kodeos_reaches_its_ui(exe, kodeos, tmp_path):
 async def test_kodeos_battery_and_power_off(exe, kodeos, tmp_path):
     k = await boot(exe, tmp_path, kodeos)
     try:
-        await frame_where(k, lambda t, p: t == kd.HELLO, 30)
+        await frame_where(k, lambda t, p: t == kd.PANEL and p[0] == 1, 60)   # the panel lit: it booted
         await k.send(kd.BATTERY, bytes([15, 0]))
         k.backlog.clear()
         await asyncio.sleep(8)
@@ -137,7 +137,7 @@ async def test_kodeos_left_alone_stays_alive(exe, kodeos, tmp_path):
     not the rest.)"""
     k = await boot(exe, tmp_path, kodeos)
     try:
-        await frame_where(k, lambda t, p: t == kd.HELLO, 30)
+        await frame_where(k, lambda t, p: t == kd.PANEL and p[0] == 1, 60)   # the panel lit: it booted
         await asyncio.sleep(20)
         assert await clock_runs(k), "QP's clock is not running after boot"
         for _ in range(18):
@@ -155,7 +155,6 @@ async def test_kodeos_takes_a_binary_payload_over_the_console(exe, kodeos, tmp_p
     byte value is in it, newlines and NULs among them."""
     k = await boot(exe, tmp_path, kodeos)
     try:
-        await frame_where(k, lambda t, p: t == kd.HELLO, 30)
         await console_ready(k)
         _, until = heard_from(k)
         await put_file(k, until, "/storage/payload.bin", bytes(range(256)) * 40)
@@ -165,8 +164,8 @@ async def test_kodeos_takes_a_binary_payload_over_the_console(exe, kodeos, tmp_p
 
 
 async def test_an_app_goes_home_to_kodeos_by_the_held_button_and_by_reset(exe, kodeos, display_lvgl, tmp_path):
-    """kode-emu install's conversation with the real kodeOS: the app goes into
-    the apps region and kodeOS reboots into it. Then the two ways home a
+    """kode-emu install with the real kodeOS: the app goes into the mailbox,
+    the Kode Dot resets, and kodeOS adopts it and boots into it. Then the two ways home a
     person has on the board: BOT held (the SDK's CONFIG_KODEOS_HOME_HOLD) and
     the reset (the page's Reset) - after which kodeOS boots, the app still
     installed. Both hang on the bootloader having retired the one-shot
@@ -177,7 +176,7 @@ async def test_an_app_goes_home_to_kodeos_by_the_held_button_and_by_reset(exe, k
     async def install_and_boot_it():
         heard.clear()
         r = await asyncio.to_thread(install, exe, k, display_lvgl["app_bin"])
-        assert r.returncode == 0 and "installed" in r.stderr, r.stderr
+        assert r.returncode == 0 and "resetting" in r.stderr, r.stderr
         await until("LVGL running")
         heard.clear()
 
@@ -208,7 +207,7 @@ async def test_the_way_home_keeps_the_glass_lit(exe, kodeos, display_lvgl, tmp_p
     try:
         await console_ready(k)
         r = await asyncio.to_thread(install, exe, k, display_lvgl["app_bin"])
-        assert r.returncode == 0 and "installed" in r.stderr, r.stderr
+        assert r.returncode == 0 and "resetting" in r.stderr, r.stderr
         await until("LVGL running")
         await asyncio.sleep(2)
         await k.send(kd.BUTTONS, bytes([kd.BTN_BOT]))
@@ -245,7 +244,6 @@ async def test_an_app_gets_an_address_and_its_server_is_reachable_from_the_mac(e
     port = kd.free_port()
     k = await boot(exe, tmp_path, radio, "--forward", f"{port}:7777")
     try:
-        await frame_where(k, lambda t, p: t == kd.HELLO, 30)
         await join_kode_emu(k)
         await console_line(k, r"radio wifi state=2 ip=192\.168\.4\.\d+ enabled=1", 30)
         await console_line(k, r"radio echo listening on 7777", 20)
@@ -284,7 +282,6 @@ async def test_with_the_c5_dead_an_app_hears_the_radio_failed(exe, radio, tmp_pa
     hears KRADIO_FAILED (4) and WIFI_STATE_SIG with no address, the wish kept."""
     k = await boot(exe, tmp_path, radio, "--no-wifi")
     try:
-        await frame_where(k, lambda t, p: t == kd.HELLO, 30)
         await console_line(k, r"radio up; asked for the radio", 60)
         await console_line(k, r"radio radio link=4\b", 20)
         await console_line(k, r"radio wifi state=0 ip=0\.0\.0\.0 enabled=1", 20)
@@ -325,29 +322,45 @@ async def test_an_app_that_waits_for_the_radio_finds_its_card_mounted(exe, radio
         await k.stop()
 
 
-async def test_kodeos_boots_with_the_clock_set_and_no_network(exe, kodeos, tmp_path):
-    """With no network out to ask the time of, a Kode Dot keeps it in its
-    P4's RTC. kode-emu sets that RTC from the Mac's clock at every boot, so
-    kodeOS boots knowing the time instead of asking for it."""
-    k = await boot(exe, tmp_path, kodeos, "--no-internet")
+async def time_said(k, timeout=10):
+    """What kodeOS's `time` answers: its >|time line."""
+    heard, _ = heard_from(k)
+    await k.console_in("time")
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while loop.time() < end:
+        said = next((l for l in heard if l.startswith(">|time")), None)
+        if said:
+            return said
+        await asyncio.sleep(0.1)
+    raise TimeoutError("no >|time; last:\n" + "\n".join(k.console[-30:]))
+
+
+async def test_kodeos_learns_the_time_from_the_network(exe, kodeos, tmp_path):
+    """As on the board: nothing sets the clock but the network. On
+    kode-emu's (which kode-emu joins for a C5 that knows none), kodeOS asks
+    it the time and knows it."""
+    k = await boot(exe, tmp_path, kodeos)
     try:
-        await console_line(k, r"kdrv\.apps apps region ready", 60)
-        assert not any("the clock is not set" in l for l in k.console), "\n".join(k.console[-30:])
-        heard, _ = heard_from(k)
-        await k.console_in("time")
-        loop = asyncio.get_running_loop()
-        end = loop.time() + 10
-        while loop.time() < end and not any(l.startswith(">|time") for l in heard):
-            await asyncio.sleep(0.1)
-        said = next((l for l in heard if l.startswith(">|time")), "")
-        assert "state=known" in said and "source=rtc" in said, said
+        await console_line(k, r"kaos\.net the time arrived from the network", 120)
+        said = await time_said(k)
+        assert "state=known" in said, said
         assert f'utc="{time.gmtime().tm_year}-' in said, said
     finally:
         await k.stop()
 
 
-@pytest.mark.xfail(reason="#22: an install during the C5's bring-up arrives damaged; on esp-emu 1.3.0 "
-                          "the review's install lands in it", strict=False)
+async def test_kodeos_with_no_way_out_does_not_know_the_time(exe, kodeos, tmp_path):
+    """`--no-internet`, as a review's network: no one to ask the time of, and
+    a flash that never kept one, so kodeOS says so rather than make one up."""
+    k = await boot(exe, tmp_path, kodeos, "--no-internet")
+    try:
+        await console_line(k, r"kdrv\.apps apps region ready", 60)
+        assert (await time_said(k)) == ">|time state=unset"
+    finally:
+        await k.stop()
+
+
 async def test_review_puts_a_real_app_through_kodeos(exe, kodeos, display_lvgl, tmp_path):
     """kode-emu review end to end: kodeOS boots, the app is installed and
     boots, the scenario plays, BOT held brings kodeOS back, nothing crashed."""
@@ -394,12 +407,3 @@ async def test_the_computer_on_the_usb_c_port_finds_kodeos_s_own_usb(exe, kodeos
         assert "(2, 2, 0)" in config and "(10, 0, 0)" in config, k.usb.get("log")
     finally:
         await k.stop()
-
-
-def test_kodeos_is_built_without_the_link_rest(kodeos):
-    """kodeOS's link rest reads the panel back over raw DSI packets on the
-    wake, which esp-emu cannot answer: sdkconfig.emu turns it off, and the
-    light sleep that hangs on it with it."""
-    cfg = (kodeos["elf"].parent / "config" / "sdkconfig.h").read_text()
-    assert "CONFIG_KODEOS_DISPLAY_SLEEP_LINK 1" not in cfg
-    assert "CONFIG_KODEOS_LIGHT_SLEEP 1" not in cfg

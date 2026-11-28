@@ -11,7 +11,8 @@ Everything the [README](../README.md) leaves out: how the emulator is put togeth
  │ I2C, GPIO, I2S, MIPI-DSI ────────────────────────┼────────────┤  AW86233, BQ25896, CW2217, ES8311, │
  │ SDMMC slot 0 ── --sd card.img                    │            │  the AMOLED (CO5300)               │
  │ SDMMC slot 1 ── --hosted ──┐                     │            │                                    │
- │ kemu: USB port, console ───┼─────────────────────┼── UART1 ───┤ bridge: screen/LED/state, /ws ↔   │
+ │ USB-OTG ── --usb-host cosim┼─────────────────────┼ cosim-tcp ─┤ the computer on the USB-C cable    │
+ │ USB-Serial/JTAG: console ──┼─────────────────────┼ stdin/out ─┤ bridge: screen/LED/state, /ws ↔   │
  └────────────────────────────┼─────────────────────┘            │  the page, the serial port         │
  ┌─ esp-emu (ESP32-C5) ───────┴─────────────────────┐            └────────────────────────────────────┘
  │ kode_slave_c5 (Kode's C5 firmware): WiFi, BLE    │
@@ -41,17 +42,18 @@ The ESP32-C5 is a second esp-emu running Kode's own C5 firmware,
 P4's SDIO slot 1 (`--hosted`): the real ESP-Hosted link, with the WiFi, the
 BLE and the vault on the C5, as on the board.
 
-What esp-emu cannot do yet - the USB-OTG port with a computer on its cable -
-`kemu` does inside the firmware, linked in by `kode-emu build`
-(`-Wl,--wrap=` of the few calls the drivers make), with the console and the
-RTC's time, and sends to the Mac as frames over UART1. A board binary - one
-built with `kode-emu build --board`, kodeOS's own release, an app from
-apps.kode.diy - runs as it is: the screen, the card, the WiFi and BLE work;
-only the USB port's computer is kemu's alone (see [Board images](#board-images)).
+The USB-C port is esp-emu's since 1.3.0: the firmware's own TinyUSB runs on
+the P4's USB-OTG, and kode-emu is the computer on the cable, over the
+co-simulation's USB host (`--usb-host cosim`). The console is the firmware's
+USB-Serial/JTAG through esp-emu's stdin and stdout, as the USB-C port's
+serial port is on the board.
+
+So there is one build, the board's: nothing is linked in for the emulator,
+and what `kode-emu build` makes is what you flash on a Kode Dot. kodeOS's
+own release and the apps from apps.kode.diy run as they are.
 
 `kode-emu` never touches the project: it copies it to
-`~/Library/Caches/kode-emu/<name>-<hash>/src`, adds one `include()` before the
-top `project()` call, and builds there. It builds against the kode-sdk the
+`~/Library/Caches/kode-emu/<name>-<hash>/src` and builds there. It builds against the kode-sdk the
 project pins. The copy leaves out the project's top-level `build/`,
 `build_*/`, `managed_components/`, `.git`, `sdkconfig` and `sdkconfig.old`
 (the same names deeper down, `main/build_info.c` say, are source and go
@@ -59,8 +61,8 @@ along), and keeps what the last build made there: its `sdkconfig`, its
 `managed_components/` and its `dependencies.lock` (the project's own, when it
 has one, goes in whenever it changes). Files kode-emu rewrites are written
 only when their text changes, and the `sdkconfig` goes only when what it is
-made from does - the project's `sdkconfig.defaults*`, the emu overlay, the
-`--sdk`, `--board` - so building an unchanged project again neither
+made from does - the project's `sdkconfig.defaults*`, the board's
+settings, the `--sdk` - so building an unchanged project again neither
 configures nor solves its dependencies again.
 
 ## Install
@@ -73,9 +75,8 @@ configures nor solves its dependencies again.
    cargo build --release
    ln -sf "$PWD/target/release/kode-emu" ~/.local/bin/kode-emu
    ```
-   The binary uses the page (`web/`) and kemu (`firmware/`) of the checkout
-   it was built from, so keep the checkout where it is
-   (`$KODE_EMU_WEB` and `$KODE_EMU_FIRMWARE` point elsewhere).
+   The binary uses the page (`web/`) of the checkout it was built from, so
+   keep the checkout where it is (`$KODE_EMU_WEB` points elsewhere).
 3. `esp-emu` **1.3.0** - installed by kode-emu on its first run, with
    Espressif's installer, into `~/Library/Caches/kode-emu/esp-emu-1.3.0`
    (`$KODE_EMU_TOOLS` moves that folder; an `esp-emu` on PATH is left alone;
@@ -98,10 +99,8 @@ kode-emu run --no-open <project>       # no window: the page stays at the addres
 kode-emu run --sdk <kode-sdk> <example> # an example, against a local kode-sdk
 kode-emu run --firmware factory-flash.bin # a flash from elsewhere; --elf is optional
 kode-emu build <project>               # only build (--json: what it built, on stdout)
-kode-emu build --board <app>           # built as for the board: no kemu in it
-kode-emu install <app>                 # build an app and install it in the running kodeOS
+kode-emu install <app>                 # build an app, into app_pending and a reset: as an Arduino upload
 kode-emu install --port 8766 <app>     # into the emulator whose page is on 8766, when two run
-kode-emu install --mailbox <app>       # into app_pending, and a reset: as an Arduino upload
 kode-emu run --exit-on-crash <project> # exit non-zero if the firmware crashes (scripts, CI)
 kode-emu run --forward 25565 <project> # 127.0.0.1:25565 on the Mac reaches the Kode Dot's 25565
 kode-emu run --no-wifi <project>       # a Kode Dot whose C5 never comes up
@@ -175,10 +174,9 @@ What the C5 does not have in esp-emu: its 32 kHz crystal (it says so at
 boot and runs on its internal clock), the infrared, and the Kode cloud's
 identity (a C5 that was never provisioned: "no identity in the C5").
 
-A firmware built for the emulator boots with the clock set from the Mac's
-(kemu sets the P4's RTC at every boot, as an RTC that kept its supply), so a
-Kode Dot with no network is not stuck at "Set the time". A board image has
-no kemu: it sets its clock as a board does, from the network.
+The clock is set as on a board: from the network, once kodeOS is on one.
+With no network (`--no-internet`, a review's), the clock stays unset and
+kodeOS asks for the time, as a new board would.
 
 ## The microSD
 
@@ -204,8 +202,8 @@ FAT break it. Files kodeOS writes before its clock is set are dated 1980.
 
 ## Board images
 
-A binary built for the board runs as it is: `kode-emu build --board`'s, a
-KodeOS release, an app from apps.kode.diy. `kode-emu run --firmware
+Every binary is a board binary: `kode-emu build`'s, a KodeOS release, an
+app from apps.kode.diy. `kode-emu run --firmware
 MERGED.bin` boots one (`--elf` is optional). A KodeOS factory pack is six
 files at their offsets; merge them into one image first, as `flash.sh` would
 write them:
@@ -217,14 +215,11 @@ python -m esptool --chip esp32p4 merge-bin --pad-to-size 32MB -o kodeos.bin \
 kode-emu run --firmware kodeos.bin
 ```
 
-Without kemu in it, the console is the firmware's USB-Serial/JTAG through
-esp-emu (the terminal and the page reach it a line at a time, so an install
-through the console, whose chunks are raw bytes, does not go through: use
-the mailbox, `kode-emu install --mailbox`), its clock
-starts unset until the network sets it, and the USB port has no computer on
-its cable: esp-emu's USB-OTG controller is there, but only a CDC console
-answers on it, not the page's "Computer (USB)"
-([esp-emulator#51](https://github.com/espressif/esp-emulator/issues/51)).
+Its console is its USB-Serial/JTAG through esp-emu's stdin and stdout. esp-emu
+drops what does not fit in the USB-Serial/JTAG's 64-byte receive FIFO
+([esp-emulator#86](https://github.com/espressif/esp-emulator/issues/86)), so
+kode-emu hands the console's input on 64 bytes at a time, half a millisecond
+of the Kode Dot's own time apart.
 
 ## Installing apps
 
@@ -235,21 +230,16 @@ kode-emu run ~/Documents/git/KodeOS                              # terminal 1
 kode-emu install --sdk ~/Documents/git/kode-sdk ~/Documents/git/kode-sdk/examples/display_lvgl   # terminal 2
 ```
 
-`install` builds the app for the emulator, finds the running emulator
-(`kode-emu run` leaves a note in the cache while it runs) and installs the
-app into the apps region over its serial port, as kcli.py does on the board;
-kodeOS reboots into it. With no emulator running it says so before building.
-kodeOS takes an install only while it is on screen itself: with an app
-running, go home first (hold the bottom button). `install` also takes an
-app image already built (a `.bin`) instead of a project.
-
-`--mailbox` needs no kodeOS console: the emulator reads the partition
-table at 0x8000 of the flash esp-emu is running, writes the app into
-app_pending through esp-emu's control port (`write-region`) and resets the
-chip; kodeOS adopts the app as it boots ("adopted from the mailbox"), as on
-the board. `install --mailbox --board <app>` puts the board's image into a
-factory kodeOS's mailbox. An image may take all of app_pending but its last
-4 KB, kodeOS's intent flag (kode-sdk's `KBSP_MAILBOX_IMAGE_MAX`, 0x5FF000).
+`install` builds the app, finds the running emulator (`kode-emu run` leaves
+a note in the cache while it runs) and puts the app in kodeOS's mailbox, as
+an Arduino upload does on the board: the emulator reads the partition table
+at 0x8000 of the flash esp-emu is running, writes the app into app_pending
+through esp-emu's control port (`write-region`) and resets the chip; kodeOS
+adopts the app as it boots ("adopted from the mailbox") and runs it. With no
+emulator running it says so before building. `install` also takes an app
+image already built (a `.bin`) instead of a project. An image may take all
+of app_pending but its last 4 KB, kodeOS's intent flag (kode-sdk's
+`KBSP_MAILBOX_IMAGE_MAX`, 0x5FF000).
 
 `kode-emu run <app>` boots an app on its own, from the factory slot; an app
 bigger than that slot is refused at build time - run kodeOS and `install` it
@@ -265,10 +255,8 @@ kode-emu: its console is the serial port /dev/ttys003  (kcli.py -p /dev/ttys003 
 ```
 
 So KodeOS's `tools/kcli.py` works on it as on the board, payloads
-included - `app-install`, `file-put`, `cmd`, `screenshot`. An app has to be
-built for the emulator to run in it (one built for the board drives
-hardware the emulator does not have yet); `kode-emu build` says which image
-to install:
+included - `app-install`, `file-put`, `cmd`, `screenshot`. `kode-emu build`
+says which image to install:
 
 ```
 kode-emu build --sdk <kode-sdk> <app>          # prints .../out/<app>.bin
@@ -277,8 +265,7 @@ kcli.py -p /dev/ttys003 app-install .../out/<app>.bin
 
 With no SD card in the emulator, kcli installs into the apps region and
 kodeOS reboots into the app. kcli needs pyserial (any ESP-IDF Python has
-it). The console reaches the firmware over UART1, not esp-emu's stdin,
-which only hands a line over once its newline arrives.
+it).
 
 Going home from an app works as on the board: hold the bottom button (the
 SDK's CONFIG_KODEOS_HOME_HOLD, 600 ms), or reset - the page's **Reset**, or
@@ -300,10 +287,10 @@ check the app goes home.
 kode-emu review <app>.bin [scenario.json] --out review/ --kodeos <kodeOS>
 ```
 
-`--kodeos` (or `$KODE_EMU_KODEOS`) is kodeOS built for the emulator - a
-folder with `merged-binary.bin` and `kodeos.elf` - or a KodeOS checkout
-to build. The app is what `kode-emu build` prints (`.../out/<app>.bin`), or
-its project; one built for the board is refused. The scenario, every key
+`--kodeos` (or `$KODE_EMU_KODEOS`) is kodeOS built - a folder with
+`merged-binary.bin` and `kodeos.elf` - or a KodeOS checkout to build. The
+app is what `kode-emu build` prints (`.../out/<app>.bin`), an app from the
+store, or its project. The scenario, every key
 optional:
 
 ```json
@@ -328,7 +315,7 @@ with its detail: `kodeos_boots`, `installs`, `app_starts`, each
 a failed assert), each `forbid` - `console.log` and the screenshots
 (`kodeos.png`, `app.png`, the scenario's, `home.png`, `failed.png`). The exit
 code is 0 when it passed, 1 when a check failed, 2 when it could not run (not
-an app for the emulator, a scenario it does not understand, an out folder
+an app image, a scenario it does not understand, an out folder
 it cannot write). A SIGTERM, SIGINT or SIGHUP stops the emulator, takes the
 review's temporary files (its flash and card) away and exits 128 + the
 signal, with no verdict.
@@ -370,7 +357,7 @@ maths against the compass's own formula.
 
 The USB-C port is the P4's full-speed USB-OTG, modelled by esp-emu since
 1.3.0. The firmware's own TinyUSB runs on it, unchanged, in every binary: a
-build for the emulator, a build for the board, an app from the store (SD
+`kode-emu build`, kodeOS's release, an app from the store (SD
 Reader, BadUSB, Air Mouse, Webcam). kode-emu is the computer on the other
 end of the cable (`crates/kode-emu/src/usbhost.rs`): it claims the port on
 esp-emu's co-simulation (`--usb-host cosim`, so esp-emu's own host stays
@@ -422,18 +409,9 @@ stop talking, not the cable go.
 | IMU (QMI8658A), magnetometer (QMC5883P) | ✓ the page poses the board (pitch, roll, heading), shakes it and brings a magnet near; the chips answer in the scales the driver asked for (below) |
 | NFC, 125 kHz RFID | ✗ absent |
 | Console (USB-Serial/JTAG) | ✓ the terminal, the page and a serial port for kcli.py |
-| Wall clock (the P4's RTC) | ✓ set from the Mac's at every boot |
+| Wall clock (the P4's RTC) | ✓ set from the network, as on a board |
 | USB-OTG (dock port) | ✓ a device on a cable to a simulated computer: an app's TinyUSB runs as is, the page's "Computer (USB)" mounts its disk or reads its keyboard (below) |
-| Expansion header UARTs | ✗ UART1 is kemu's link to the Mac (below); the other HP UARTs are the apps' |
-
-Known limitation: kemu's link to the Mac takes UART1, the only UART besides
-UART0 that esp-emu can bridge out (`--uart1-tcp`; `--uart-tcp` is UART0's).
-kode-sdk lends an app the HP UARTs for the expansion header in order, UART0
-first and UART1 second (`KBSP_EXP_CTRL`), so an app's first expansion UART
-works as on the board, but a second one is handed UART1 and its driver
-install fails ("UART driver already installed") only in the emulator.
-UART0 would be the worse choice: it is the first an app is lent, and the
-ROM and the bootloader print on it.
+| Expansion header UARTs | ~ the apps' to open, as on the board; nothing is on their pins |
 
 With `kode-emu run`, flash does not persist between runs or power cycles:
 each start is from the freshly built image, so an installed app lasts until
@@ -454,7 +432,7 @@ drive it, give it an `Event` and a frame type in `crates/kode-emu/src/proto.rs`.
 
 ```
 python3 -m venv .venv && .venv/bin/pip install -r tests/requirements.txt   # once
-tools/host_tests.sh                    # Rust, the binary against a fake esp-emu, kemu's C (fast)
+tools/host_tests.sh                    # Rust, and the binary against a fake esp-emu (fast)
 .venv/bin/pytest -m emu tests          # boots examples and kodeOS in esp-emu through kode-emu (minutes)
 ```
 

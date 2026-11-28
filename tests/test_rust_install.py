@@ -1,7 +1,6 @@
 """`kode-emu install`, from outside: the binary, the fake esp-emu and a
-`kode-emu run` to install into - through kodeOS's console, as kcli does,
-and `--mailbox`: the app into app_pending of the flash esp-emu runs, and a
-reset, as an Arduino upload does.
+`kode-emu run` to install into - the app into app_pending of the flash
+esp-emu runs, and a reset, as an Arduino upload does.
 
 Each test has a cache of its own (KODE_EMU_CACHE), so the notes the
 simulators leave there are never beside the one you have open.
@@ -42,40 +41,7 @@ def note(cache, pid, serial, url, age=0):
     return f
 
 
-# ---- through the console --------------------------------------------------------
-
-async def test_install_streams_the_image_a_chunk_per_ack(exe, sim, tmp_path):
-    r = await asyncio.to_thread(install, exe, sim.cache, app(tmp_path))
-    assert r.returncode == 0, r.stderr
-    assert f"installing app.bin in the simulator at {sim.url}" in r.stderr
-    assert f"-> 4096/{len(APP)} bytes" in r.stderr
-    assert f"installed {len(APP)} bytes in " in r.stderr
-    await sim.said("Project name:     app")              # kodeOS booted it
-
-
-async def test_install_reports_kodeos_refusing(exe, fake_emu, tmp_path, monkeypatch):
-    monkeypatch.setenv("FAKE_INSTALL_REFUSE", "1")
-    s = await start(exe, tmp_path)
-    try:
-        r = await asyncio.to_thread(install, exe, s.cache, app(tmp_path))
-        assert r.returncode == 1
-        assert "install: >err code=5" in r.stderr, r.stderr
-    finally:
-        s.stop()
-
-
-async def test_install_with_nothing_listening_says_so(exe, tmp_path):
-    """A serial port with no kodeOS console behind it (an app running, say)."""
-    master, slave = os.openpty()
-    try:
-        note(tmp_path, os.getpid(), os.ttyname(slave), "http://127.0.0.1:1/")
-        r = await asyncio.to_thread(install, exe, tmp_path, app(tmp_path))
-        assert r.returncode == 1
-        assert f"no kodeOS console on {os.ttyname(slave)}" in r.stderr, r.stderr
-    finally:
-        os.close(master)
-        os.close(slave)
-
+# ---- finding the simulator --------------------------------------------------------
 
 def test_a_note_from_a_dead_simulator_is_not_a_simulator(exe, tmp_path):
     dead = note(tmp_path, 999999, "/dev/null", "http://127.0.0.1:1/")
@@ -140,12 +106,12 @@ def test_what_is_not_an_app_is_not_installed(exe, tmp_path):
         os.close(slave)
 
 
-# ---- through the mailbox -----------------------------------------------------------
+# ---- the mailbox -------------------------------------------------------------------
 
 async def test_mailbox_puts_the_app_in_app_pending_and_resets(exe, sim, tmp_path):
     """As an Arduino upload does: the image into app_pending of the running
     flash, a reset, and kodeOS adopts it as it boots."""
-    r = await asyncio.to_thread(install, exe, sim.cache, "--mailbox", app(tmp_path))
+    r = await asyncio.to_thread(install, exe, sim.cache, app(tmp_path))
     assert r.returncode == 0, r.stderr
     assert f"{len(APP)} bytes at 0x1a00000" in r.stderr, r.stderr
     await sim.said(f"fake: write-region 0x1a00000 {len(APP)}")
@@ -158,23 +124,22 @@ async def test_mailbox_puts_the_app_in_app_pending_and_resets(exe, sim, tmp_path
     assert lines.index(f"fake: write-region 0x1a00000 {len(APP)}") < resets[-1]
 
 
-async def test_mailbox_needs_no_kodeos_console(exe, fake_emu, tmp_path, monkeypatch):
-    """kodeOS refusing installs on its console does not matter to the mailbox."""
-    monkeypatch.setenv("FAKE_INSTALL_REFUSE", "1")
-    s = await start(exe, tmp_path)
-    try:
-        r = await asyncio.to_thread(install, exe, s.cache, "--mailbox", app(tmp_path))
-        assert r.returncode == 0, r.stderr
-        await s.said("adopted from the mailbox")
-    finally:
-        s.stop()
+async def test_the_old_flags_still_work(exe, sim, tmp_path):
+    """--mailbox and --board are how every install and build go now: kept, so
+    older scripts run."""
+    r = await asyncio.to_thread(install, exe, sim.cache, "--mailbox", "--board", app(tmp_path))
+    assert r.returncode == 0, r.stderr
+    await sim.said("adopted from the mailbox")
+    r = subprocess.run([str(exe), "build", "--board", str(tmp_path / "no-such-project")],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and "unexpected argument" not in r.stderr, r.stderr
 
 
 async def test_mailbox_without_app_pending_says_so(exe, fake_emu, tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_NO_MAILBOX", "1")
     s = await start(exe, tmp_path)
     try:
-        r = await asyncio.to_thread(install, exe, s.cache, "--mailbox", app(tmp_path))
+        r = await asyncio.to_thread(install, exe, s.cache, app(tmp_path))
         assert r.returncode == 1
         assert "no app_pending partition" in r.stderr, r.stderr
         assert not any("fake: write-region" in line for line in s.printed())
@@ -192,10 +157,10 @@ async def test_mailbox_reads_the_table_of_the_running_flash(exe, fake_emu, tmp_p
         f.write(b"\xff" * 0x8000 + table.ljust(0xC00, b"\xff"))
     s = await start(exe, tmp_path)
     try:
-        r = await asyncio.to_thread(install, exe, s.cache, "--mailbox", app(tmp_path, b"\xe9" + bytes(100)))
+        r = await asyncio.to_thread(install, exe, s.cache, app(tmp_path, b"\xe9" + bytes(100)))
         assert r.returncode == 0 and "101 bytes at 0x800000" in r.stderr, r.stderr
         # Its last 4 KB are kodeOS's intent flag: an image gets the rest.
-        r = await asyncio.to_thread(install, exe, s.cache, "--mailbox", app(tmp_path, b"\xe9" + bytes(0x1000)))
+        r = await asyncio.to_thread(install, exe, s.cache, app(tmp_path, b"\xe9" + bytes(0x1000)))
         assert r.returncode == 1 and "app_pending holds 4096 bytes" in r.stderr, r.stderr
         assert "intent flag" in r.stderr
     finally:

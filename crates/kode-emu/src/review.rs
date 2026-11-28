@@ -39,8 +39,6 @@ impl std::fmt::Display for ReviewError {
     }
 }
 
-/// In every image kode-emu builds; never in one built for the board.
-const SIM_MARK: &[u8] = b"kemu_rx";
 const BUTTONS: [(&str, u8); 7] = [
     ("top", kodedot_chips::BTN_TOP),
     ("bottom", kodedot_chips::BTN_BOT),
@@ -101,13 +99,6 @@ pub fn png(fb: &[u8], w: usize, h: usize) -> Vec<u8> {
 pub fn check_image(image: &[u8]) -> Result<(), ReviewError> {
     if !crate::install::is_app_image(image) {
         return Err(ReviewError("not an ESP-IDF app image (.bin)".into()));
-    }
-    if !image.windows(SIM_MARK.len()).any(|w| w == SIM_MARK) {
-        return Err(ReviewError(
-            "an app built for the board, not for the simulator: build it with `kode-emu build` and review \
-             build/…/out/<app>.bin"
-                .into(),
-        ));
     }
     Ok(())
 }
@@ -600,7 +591,7 @@ async fn play(r: &mut Run, image: &[u8], s: &Scenario) {
     }
 }
 
-/// kodeOS for the simulator: its image and its ELF.
+/// kodeOS to review in: its image and its ELF.
 pub struct KodeOs {
     pub merged_bin: PathBuf,
     pub elf: PathBuf,
@@ -764,15 +755,15 @@ async fn review_in(
     Ok(verdict)
 }
 
-/// kodeOS for the simulator: built files (merged-binary.bin and
-/// kodeos.elf), or a KodeOS checkout to build.
+/// kodeOS: built files (merged-binary.bin and kodeos.elf), or a KodeOS
+/// checkout to build.
 fn kodeos(path: &Path) -> Result<KodeOs, ReviewError> {
     let (merged_bin, elf) = (path.join("merged-binary.bin"), path.join("kodeos.elf"));
     if merged_bin.exists() && elf.exists() {
         return Ok(KodeOs { merged_bin, elf });
     }
     eprintln!("kode-emu: building {} ...", path.display());
-    let fw = crate::build::build(path, None, false).map_err(|e| ReviewError(e.0))?;
+    let fw = crate::build::build(path, None).map_err(|e| ReviewError(e.0))?;
     Ok(KodeOs { merged_bin: fw.merged_bin, elf: fw.elf })
 }
 
@@ -790,7 +781,7 @@ pub async fn command(app: &Path, scenario: Option<&Path>, out: &Path, kodeos_at:
         };
         let image = if app.is_dir() {
             eprintln!("kode-emu: building {} ...", app.display());
-            let fw = crate::build::build(app, None, false).map_err(|e| ReviewError(e.0))?;
+            let fw = crate::build::build(app, None).map_err(|e| ReviewError(e.0))?;
             let bin = fw.app_bin.expect("a build leaves its app");
             std::fs::read(&bin).map_err(|e| io(&bin, e))?
         } else {
@@ -900,14 +891,10 @@ mod tests {
     }
 
     #[test]
-    fn only_an_app_built_for_the_simulator_is_reviewed() {
-        let mut app = vec![0xE9];
-        app.extend_from_slice(&[0; 200]);
-        app.extend_from_slice(SIM_MARK);
-        assert_eq!(check_image(&app), Ok(()));
-        assert!(check_image(b"not an app at all").unwrap_err().0.contains("not an ESP-IDF app image"));
+    fn an_app_built_for_the_board_is_reviewed() {
         let board = [&[0xE9u8][..], &[0; 4000]].concat();
-        assert!(check_image(&board).unwrap_err().0.contains("built for the board"));
+        assert_eq!(check_image(&board), Ok(()));
+        assert!(check_image(b"not an app at all").unwrap_err().0.contains("not an ESP-IDF app image"));
     }
 
     fn bad(s: Value) -> String {

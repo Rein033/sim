@@ -1,5 +1,5 @@
 //! The virtual chips, driven the way the kode-sdk drivers drive them.
-//! (firmware/tests/test_models.c, carried over test for test.)
+//! (kemu's C models' tests, carried over test for test when kemu went.)
 
 use kodedot_chips::*;
 

@@ -21,7 +21,6 @@ async def test_note_reaches_the_mac(exe, audio, tmp_path):
     k = await boot(exe, tmp_path, audio)
     try:
         await console_line(k, r"audio up; the top button plays a note", 60)
-        await frame_where(k, lambda t, p: t == kd.HELLO, 5)
         await click(k, kd.BTN_TOP)                     # one 250 ms note
         frames, sq, n, rate, ch = 0, 0.0, 0, 0, 1
         mic = False

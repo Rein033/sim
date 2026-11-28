@@ -44,9 +44,7 @@ Several people in the [Discord](https://discord.gg/gZSNXRytFV) are writing their
 
 ## Status
 
-kode-emu runs on esp-emu 1.3.0, which models the Kode Dot's screen (MIPI-DSI), its microSD (SDMMC) and its ESP32-C5 (ESP-Hosted over SDIO). **A binary built for the board runs unchanged**: kodeOS's own release, `kode-emu build --board`'s, an app from apps.kode.diy. The C5 runs Kode's own C5 firmware, [kode_slave_c5](https://github.com/kodediy/kode_slave_c5), in a second esp-emu beside the P4.
-
-What esp-emu does not have yet, `kemu` does from inside the firmware: a small component that `kode-emu build` links into the app. Today it holds only the console and the clock. When kemu is empty, `kode-emu build` and `kode-emu build --board` will be the same build.
+kode-emu runs on esp-emu 1.3.0, which models the Kode Dot's screen (MIPI-DSI), its microSD (SDMMC) and its ESP32-C5 (ESP-Hosted over SDIO). **A binary built for the board runs unchanged**: kodeOS's own release, `kode-emu build`'s, an app from apps.kode.diy. There is one build: what `kode-emu build` makes is what you flash on a Kode Dot. The C5 runs Kode's own C5 firmware, [kode_slave_c5](https://github.com/kodediy/kode_slave_c5), in a second esp-emu beside the P4.
 
 | Part of the Kode Dot | Today | Waits for |
 |---|---|---|
@@ -66,7 +64,7 @@ What esp-emu does not have yet, `kemu` does from inside the firmware: a small co
 
 ✅ works · 🟡 works, through a stand-in or with limits · ❌ not yet
 
-**What is planned.** The console and the clock leave kemu, and then kemu is empty: one build for the board and the emulator. The [roadmap](docs/ROADMAP.md) has the details and the open requests to Espressif.
+**What is planned.** The [roadmap](docs/ROADMAP.md) has the details and the open requests to Espressif.
 
 ## Install
 
@@ -84,7 +82,7 @@ cargo build --release
 ln -sf "$PWD/target/release/kode-emu" ~/.local/bin/kode-emu
 ```
 
-- Keep the folder where it is: kode-emu uses its `web/` and `firmware/`.
+- Keep the folder where it is: kode-emu uses its `web/`.
 - On its first run, kode-emu installs esp-emu 1.3.0 with Espressif's installer, and builds the C5's firmware with your ESP-IDF, both in its own cache.
 - On Linux, install `mtools` too: kode-emu uses it to make the microSD image.
 
@@ -100,8 +98,8 @@ kode-emu build ~/my-app                                # only build it
 kode-emu review my-app.bin                             # boot it headless and check it, with a verdict
 ```
 
-- `kode-emu run` builds the project for the emulator (your folder is never touched: it builds a copy in its cache), boots it and opens the window. Closing the window stops it.
-- The terminal that runs kode-emu is the Kode Dot's console too: type `help`.
+- `kode-emu run` builds the project as for the board (your folder is never touched: it builds a copy in its cache), boots it and opens the window. Closing the window stops it.
+- The terminal that runs kode-emu is the Kode Dot's console too, its USB-Serial/JTAG as on the board: type `help`.
 - **WiFi:** the Kode Dot sees one network, `kode-emu`, with no password. Join it as on a board; behind it is your computer's connection.
 
 [The guide](docs/GUIDE.md) explains every command and option, the network, the microSD, installing apps, reviews, motion and the USB port.
@@ -114,7 +112,7 @@ kode-emu review my-app.bin                             # boot it headless and ch
  │ kode.h → Active Objects → kdrv (unchanged)       │ cosim-tcp  │  TCA6408A, CST820, KTD2026,        │
  │ I2C, GPIO, I2S, MIPI-DSI ────────────────────────┼────────────┤  AW86233, BQ25896, CW2217, ES8311, │
  │ SDMMC: the microSD (a card image)                │            │  QMI8658A, QMC5883P, the AMOLED    │
- │ kemu: console, clock ────────────────────────────┼── UART1 ───┤ bridge: the window, the console    │
+ │ USB-Serial/JTAG: the console ────────────────────┼ stdin/out ─┤ bridge: the window, the console    │
  │ USB-OTG: the firmware's TinyUSB ─────────────────┼ cosim-tcp ─┤ the computer on the USB-C cable    │
  │ SDIO (ESP-Hosted) ──┐                            │            │                                    │
  └─────────────────────┼────────────────────────────┘            └────────────────────────────────────┘
@@ -126,7 +124,7 @@ kode-emu review my-app.bin                             # boot it headless and ch
 - **The chips** of the board are modelled in Rust (`crates/kodedot-chips`). They answer the P4's I2C and drive its pins through esp-emu's co-simulation bus, as the real chips answer kode-sdk's drivers.
 - **The screen, the microSD and the C5** are esp-emu's: kode-emu takes the screen's frames from its MIPI-DSI link, gives it the card image, and starts a second esp-emu with Kode's C5 firmware on the other end of the SDIO link.
 - **The USB-C port** is esp-emu's too: the firmware's own TinyUSB runs on the P4's USB-OTG, and kode-emu is the computer on the cable (`crates/kode-emu/src/usbhost.rs`), over the co-simulation's USB host (`usblink.rs`).
-- **kemu** (`firmware/kemu`) stands in for the parts esp-emu does not have yet: the console and the clock. It replaces a few driver calls when the app is linked, and talks to kode-emu over a UART.
+- **The console** is the firmware's USB-Serial/JTAG, through esp-emu's stdin and stdout, as the USB-C port's serial port is on the board. Apps are installed as an Arduino upload does: into the app_pending partition, then a reset, and kodeOS adopts the app as it boots.
 - **The window** (`web/`) is a page that kode-emu serves, connected by a WebSocket.
 
 ## Layout
@@ -136,7 +134,6 @@ kode-emu review my-app.bin                             # boot it headless and ch
 | `crates/kode-emu/` | the `kode-emu` command: build, run, install, review, and the bridge to the window |
 | `crates/kodedot-chips/` | the board's chips, modelled |
 | `crates/cosim/` | the client of esp-emu's co-simulation bus |
-| `firmware/kemu/` | the stand-ins linked into the firmware |
 | `web/` | the window: the page, the Kode Dot's picture, the audio |
 | `tests/` | the host suites and the emulator suite |
 | `docs/` | [the guide](docs/GUIDE.md), [the roadmap](docs/ROADMAP.md), [how a release is made](docs/RELEASING.md) |
@@ -144,7 +141,7 @@ kode-emu review my-app.bin                             # boot it headless and ch
 ## Contributing
 
 1. Tell us what you want to build in an issue ([I want to work on this](https://github.com/kodediy/kode-emu/issues/new/choose)), or pick an open one.
-2. Run the host suites before a pull request: `tools/host_tests.sh` (Rust, the command from outside, the page, kemu's C). The emulator suite, `pytest -m emu tests`, boots real firmware: run it when your change reaches the firmware.
+2. Run the host suites before a pull request: `tools/host_tests.sh` (Rust, the command from outside, the page). The emulator suite, `pytest -m emu tests`, boots real firmware: run it when your change reaches the firmware.
 3. Name the pull request in the commit format, `type(scope): Summary`, and fill in its template.
 
 The [CHANGELOG](CHANGELOG.md) says what each release changed. Kode's [contributing guide](https://github.com/kodediy/.github/blob/main/CONTRIBUTING.md) and [code of conduct](https://github.com/kodediy/.github/blob/main/CODE_OF_CONDUCT.md) apply here.
