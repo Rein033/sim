@@ -48,6 +48,8 @@ pub enum Out {
     Usb(cosim::Payload),
     /// A frame the app sent through the infrared (the C5's, [`crate::ir`]).
     Ir(Vec<crate::ir::Symbol>),
+    /// Something the Bluetooth phone did or heard ([`crate::ble`]).
+    Ble(serde_json::Value),
 }
 
 /// What happens outside the bus, for whoever shows it (a page, a log).

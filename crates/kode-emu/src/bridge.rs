@@ -11,7 +11,8 @@
 //! `{"mic": bool}` (the Mac's microphone on or off, for every page),
 //! `{"ir": {"nec": {"addr": n, "cmd": n}}}` (a remote pointed at the Kode Dot),
 //! `{"rfid": {"em4100": "0102030405" | null}}` (a 125 kHz card held to it, or taken away),
-//! `{"nfc": {"uid": "04A1B2C3D4E5F6", "text": "..."} | null}` (an NFC tag held to it, or taken away).
+//! `{"nfc": {"uid": "04A1B2C3D4E5F6", "text": "..."} | null}` (an NFC tag held to it, or taken away),
+//! `{"ble": {"cmd": "scan" | "connect" | ...}}` (the Bluetooth phone, [`crate::ble`]).
 //! BOT and PAD_LEFT held together for [`RESET_HOLD`] reset the chip, as the
 //! board's reset circuit does.
 //!
@@ -648,6 +649,13 @@ impl Bridge {
                         me.ir_sent(&frame);
                         continue;
                     }
+                    Out::Ble(ev) => {
+                        if let Some(line) = crate::ble::said(&ev) {
+                            me.line(&format!("[kode-emu] {line}"));
+                        }
+                        me.lock().broadcast_json(json!({"ble": ev}));
+                        continue;
+                    }
                 };
                 me.from_firmware(frame.0, frame.1);
             }
@@ -934,6 +942,15 @@ impl Bridge {
 
     /// A JSON message from a page.
     pub async fn from_page_json(self: &Arc<Self>, j: &Value) {
+        if let Some(c) = j.get("ble") {
+            let sent = match self.lock().running_emu() {
+                Some(emu) => emu.ble_command(c),
+                None => Err("the Kode Dot is off".into()),
+            };
+            if let Err(e) = sent {
+                self.line(&format!("[kode-emu] BLE: {e}"));
+            }
+        }
         if let Some(n) = j.get("nfc") {
             if n.is_null() {
                 self.set_nfc_tag(None);

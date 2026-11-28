@@ -27,5 +27,6 @@ These are not in this repository, and each has its own licence:
 
 - **esp-emu**, Espressif's emulator. kode-emu installs the pinned version on its first run with Espressif's installer, in its own cache. Its terms are Espressif's ([espressif/esp-emulator](https://github.com/espressif/esp-emulator)).
 - **The C5's firmware**, [kode_slave_c5](https://github.com/kodediy/kode_slave_c5): kode-emu fetches the pinned release from GitHub on its first run and builds it with your ESP-IDF, in its own cache. It is Espressif's esp-hosted slave with Kode's changes, under Apache-2.0 (its `NOTICE.md`).
+- **Google Bumble**, the Bluetooth stack the phone runs on: kode-emu installs the pinned version from PyPI the first time a Kode Dot with its C5 runs, into a venv in its own tools folder. It is under Apache-2.0 ([google/bumble](https://github.com/google/bumble)). The phone's two controller acknowledgements in `crates/kode-emu/src/ble_phone.py` follow esp-emulator's `tools/bumble_test.py` (Apache-2.0, Espressif Systems).
 - **The Rust crates** in `Cargo.lock`, downloaded by `cargo build`. Each one says its licence on crates.io.
 - **The firmware** that kode-emu builds and runs: [kode-sdk](https://github.com/kodediy/kode-sdk), [kodeOS](https://github.com/kodediy/KodeOS) and the apps. Their `NOTICE.md` files say which licence applies to each part.

@@ -483,3 +483,61 @@ async def test_a_remote_s_key_is_learned_and_sent_back_by_kode_sdk_s_ir_remote(e
         no_panic(k)
     finally:
         await k.stop()
+
+
+@pytest.fixture(scope="module")
+def ble_peripheral(exe, kode_sdk):
+    return firmware(exe, kode_sdk / "examples" / "ble_peripheral", sdk=kode_sdk)
+
+
+async def test_a_phone_finds_connects_to_and_reads_kode_sdk_s_ble_peripheral(exe, ble_peripheral, tmp_path):
+    """The Kode Dot's Bluetooth is its C5's controller, which esp-emu hands to
+    kode-emu's phone (Bumble's virtual link): the phone sees ble_peripheral
+    advertise, connects, reads its name and finds its service. Its
+    characteristics are a paired phone's: unpaired, a subscription is
+    refused, as on the board."""
+    k = await boot(exe, tmp_path, ble_peripheral)
+    try:
+        await console_line(k, r"kdrv\.ble advertising as 'Kode BLE demo'", 120)
+        await k.send_json({"ble": {"cmd": "scan", "on": True}})
+        # Its name is in the scan response, which Bumble's link does not
+        # carry: the phone reads it from GAP once connected.
+        adv = await k.ble_event("adv", 30)
+        await k.send_json({"ble": {"cmd": "connect", "address": adv["address"]}})
+        gatt = await k.ble_event("gatt", 30)
+        assert gatt["name"] == "Kode BLE demo", gatt
+        chars = {c["uuid"].lower(): c for s in gatt["services"] for c in s["chars"]}
+        count = chars["8f3c0002-5b7e-4a52-9d2e-6b1f0c7a4e21"]
+        led = chars["8f3c0003-5b7e-4a52-9d2e-6b1f0c7a4e21"]
+        assert "notify" in count["props"] and "write" in led["props"], gatt
+        await k.send_json({"ble": {"cmd": "subscribe", "handle": count["handle"]}})
+        refused = await k.ble_event("error", 30)
+        assert "INSUFFICIENT_AUTHENTICATION" in refused["what"], refused
+        no_panic(k)
+    finally:
+        await k.stop()
+
+
+async def test_kodeos_shows_a_code_and_the_phone_asks_for_it(exe, kodeos, tmp_path):
+    """Pairing as a phone does: kodeOS opens its time to pair (ble_pair) and
+    shows a code on the glass, which it never logs; the phone, KeyboardOnly,
+    asks the page for it. A wrong code does not pair. (The right one is on
+    the screen: typed there, the phone pairs and reaches kodeOS's console.)"""
+    k = await boot(exe, tmp_path, kodeos)
+    try:
+        await console_line(k, r"kdrv\.ble address", 120)
+        await console_ready(k)
+        await k.console_in("ble_pair")
+        await console_line(k, r"a new device may pair", 30)
+        await k.send_json({"ble": {"cmd": "scan", "on": True}})
+        adv = await k.ble_event("adv", 30)
+        await k.send_json({"ble": {"cmd": "connect", "address": adv["address"]}})
+        await k.ble_event("gatt", 30)
+        await k.send_json({"ble": {"cmd": "pair"}})
+        await k.ble_event("passkey_request", 30)
+        await k.send_json({"ble": {"cmd": "passkey", "value": 1}})
+        await k.ble_event("error", 30, lambda e: "pair" in e["what"].lower() or "smp" in e["what"].lower())
+        assert not any(e.get("ev") == "paired" for e in k.ble), k.ble
+        no_panic(k)
+    finally:
+        await k.stop()

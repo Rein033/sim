@@ -174,6 +174,29 @@ What the C5 does not have in esp-emu: its 32 kHz crystal (it says so at
 boot and runs on its internal clock) and the Kode cloud's identity (a C5
 that was never provisioned: "no identity in the C5").
 
+## The phone (Bluetooth)
+
+The Kode Dot's Bluetooth controller is its C5's, and esp-emu hands the C5's
+HCI to an outside controller (`--ble-hci`). kode-emu's is Google Bumble's
+virtual controller, in a Python process of its own, with a second controller
+and a host on the same virtual link that are a phone. The window's **Phone
+(Bluetooth)** is that phone: **Scan** lists what advertises, **Connect**
+reads its GATT database (and its name, from GAP: Bumble's link carries no
+scan responses), and each characteristic has **Read**, **Write** and
+**Notify**.
+
+The Kode Dot's own services are a paired phone's, as on the board. To pair,
+open kodeOS's time to pair (Settings, or `ble_pair` at the console), connect
+the phone and **Pair**: the Kode Dot shows six digits on its screen, and the
+phone asks for them. Typed in, it pairs (LE Secure Connections, MITM, a
+bond), and kodeOS's BLE console, for one, answers it. The phone keeps its
+bond for as long as kode-emu runs.
+
+Bumble is installed the first time a Kode Dot with its C5 runs, from PyPI,
+into a venv in kode-emu's tools folder (`bumble/`), with the Python ESP-IDF
+brings; its log is `bumble/phone.log`. Without it the C5 keeps esp-emu's own
+controller: it advertises, and nothing connects.
+
 ## The infrared
 
 The Kode Dot's infrared is its C5's: the C5's own firmware drives the
@@ -466,7 +489,7 @@ stop talking, not the cable go.
 | Storage (FAT on flash) | ✓ within one run |
 | microSD | ✓ esp-emu's SDMMC, a card image on the Mac kept across runs; "SD card in" on the page restarts with the slot changed |
 | ESP32-C5: WiFi, scans and joins, the vault | ✓ Kode's C5 firmware in a second esp-emu, over ESP-Hosted; one open network, `kode-emu`, joined for you the first time; `--forward` for inbound ports |
-| ESP32-C5: BLE | ~ it comes up and advertises; nothing on the Mac connects to it yet |
+| ESP32-C5: BLE | ✓ a phone in the window (below) |
 | The C5's infrared | ✓ what an app sends is decoded, and a remote's keys reach the receiver (below) |
 | The C5's 32 kHz crystal | ✗ |
 | JPEG and PPA | ~ esp-emu's (not decoding to YUV); not yet tried by kode-emu's tests |

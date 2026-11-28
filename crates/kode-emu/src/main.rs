@@ -7,6 +7,7 @@
 //! headless.
 
 mod audio;
+mod ble;
 mod bridge;
 mod build;
 mod c5;

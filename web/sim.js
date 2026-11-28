@@ -105,6 +105,7 @@ function onJson(j) {
   if ("sd" in j) $("sdin").checked = !!j.sd;
   if ("usb" in j) usbPanel(j.usb);
   if ("ir" in j && j.ir.sent) $("irsent").textContent = `Sent: ${j.ir.sent.said}`;
+  if ("ble" in j) blePhone(j.ble);
   if ("nfc" in j) $("nfcst").textContent = j.nfc ? `Tag ${j.nfc.uid}${j.nfc.text ? ` ("${j.nfc.text}")` : ""} held to the antenna.` : "No tag at the antenna.";
   if ("rfid" in j) $("rfidst").textContent = j.rfid.em4100 ? `Card ${j.rfid.em4100} held to the antenna.` : "No card at the antenna.";
   if ("battery" in j) { $("pct").value = j.battery.percent; $("pctv").textContent = `${j.battery.percent} %`; $("usb").checked = j.battery.usb; }
@@ -120,6 +121,99 @@ $("irsend").onclick = () => {
     return;
   }
   sendJson({ ir: { nec: { addr, cmd } } });
+};
+
+// ---- The phone on the Kode Dot's Bluetooth (ble.rs, Bumble's virtual link) ----
+const bleSend = (cmd) => sendJson({ ble: cmd });
+let bleScanning = false;
+function bleLog(text) {
+  const l = $("blelog");
+  l.textContent = (l.textContent + text + "\n").split("\n").slice(-40).join("\n");
+}
+function blePhone(e) {
+  switch (e.ev) {
+    case "adv": {
+      const id = `bledev-${e.address.replace(/\W/g, "")}`;
+      let li = document.getElementById(id);
+      if (!li) {
+        li = document.createElement("li");
+        li.id = id;
+        $("bledevs").appendChild(li);
+      }
+      li.textContent = `${e.name || "(no name)"} ${e.address} ${e.rssi} dBm `;
+      const b = document.createElement("button");
+      b.textContent = "Connect";
+      b.onclick = () => bleSend({ cmd: "connect", address: e.address });
+      li.appendChild(b);
+      break;
+    }
+    case "connected":
+      $("blest").textContent = `Connected to ${e.address}.`;
+      $("blepair").hidden = $("bledisc").hidden = false;
+      $("bledevs").textContent = "";
+      break;
+    case "disconnected":
+      $("blest").textContent = "Not connected.";
+      $("blepair").hidden = $("bledisc").hidden = $("blepin").hidden = true;
+      $("blechars").textContent = "";
+      break;
+    case "gatt": {
+      if (e.name) $("blest").textContent += ` "${e.name}"`;
+      const ul = $("blechars");
+      ul.textContent = "";
+      for (const svc of e.services) {
+        for (const c of svc.chars) {
+          const li = document.createElement("li");
+          li.textContent = `${c.uuid} [${c.props.join(", ")}] `;
+          const out = document.createElement("span");
+          out.id = `blev-${c.handle}`;
+          out.className = "muted";
+          const btn = (label, f) => { const b = document.createElement("button"); b.textContent = label; b.onclick = f; li.appendChild(b); };
+          if (c.props.includes("read")) btn("Read", () => bleSend({ cmd: "read", handle: c.handle }));
+          if (c.props.includes("write") || c.props.includes("write_no_response")) {
+            const inp = document.createElement("input");
+            inp.size = 10; inp.placeholder = "hex"; inp.setAttribute("aria-label", "bytes to write");
+            li.appendChild(inp);
+            btn("Write", () => bleSend({ cmd: "write", handle: c.handle, data: inp.value.replace(/\s/g, "") }));
+          }
+          if (c.props.includes("notify") || c.props.includes("indicate")) btn("Notify", () => bleSend({ cmd: "subscribe", handle: c.handle }));
+          li.appendChild(out);
+          ul.appendChild(li);
+        }
+      }
+      break;
+    }
+    case "value":
+    case "notify": {
+      const out = document.getElementById(`blev-${e.handle}`);
+      if (out) out.textContent = ` ${e.data}`;
+      if (e.ev === "notify") bleLog(`notify ${e.handle}: ${e.data}`);
+      break;
+    }
+    case "passkey_request":
+      $("blepin").hidden = false;
+      $("blepinv").focus();
+      break;
+    case "paired":
+      $("blepin").hidden = true;
+      $("blest").textContent += " Paired.";
+      break;
+    default:
+      break;
+  }
+  if (e.ev !== "notify") bleLog(JSON.stringify(e));
+}
+$("blescan").onclick = () => {
+  bleScanning = !bleScanning;
+  if (bleScanning) $("bledevs").textContent = "";
+  $("blescan").textContent = bleScanning ? "Stop" : "Scan";
+  bleSend({ cmd: "scan", on: bleScanning });
+};
+$("blepair").onclick = () => bleSend({ cmd: "pair" });
+$("bledisc").onclick = () => bleSend({ cmd: "disconnect" });
+$("blepinsend").onclick = () => {
+  const v = Number($("blepinv").value.trim());
+  if (Number.isInteger(v) && v >= 0 && v <= 999999) bleSend({ cmd: "passkey", value: v });
 };
 
 // ---- An NFC tag held to the antenna (a Type 2, NTAG-like) --------------------
