@@ -102,6 +102,7 @@ pub async fn run(a: Args) -> i32 {
             restrict: a.restrict,
             save_state: a.save_state,
             sd: None,
+            board: None,
             wifi: a.wifi,
         },
         http_port: port,

@@ -254,6 +254,47 @@ reads the UID with TOP and the text with BOT. Other tag types (Mifare
 Classic, Type 4), writing, and the reader emulating a card are not
 modelled.
 
+## The expansion header (J3)
+
+J3 is fourteen positions, EXP1 to EXP14, each a P4 GPIO (EXP1 is GPIO8 …
+EXP7 GPIO14, then EXP8 GPIO21, EXP9 GPIO19, EXP10 GPIO20, EXP11 GPIO17,
+EXP12 GPIO18, EXP13 GPIO15, EXP14 GPIO16, as kode-sdk's `kbsp_pins.h` has
+them). An app puts its I2C, SPI, UART, PWM or plain I/O on whichever it
+likes; EXP8 to EXP12 and EXP14 also reach the ADC.
+
+What goes on them are Espressif's own virtual parts: the `.wasm` modules
+esp-emu runs inside itself (its `--cosim-board`), the same ones its browser
+build runs. kode-emu fetches them once, from the examples kit of the esp-emu
+release it runs, checked against the release's `SHA256SUMS`, into its tools
+folder. The window's **Expansion header (J3)** card plugs one in: pick the
+part, a position for each of its pins, and **Plug in**. Those it has:
+
+| Part | Pins | From the window |
+|---|---|---|
+| Push button | A | Press (held) |
+| Potentiometer | W (analog) | its position |
+| NTC thermistor | OUT (analog) | the temperature |
+| SHT31 temperature and humidity (I2C, 0x44) | SCL, SDA | both |
+| SSD1306 OLED 128×64 (I2C, 0x3C) | SCL, SDA | what it shows, drawn on the card |
+| TMP123 thermometer (SPI) | CS, SCK, SO | the temperature |
+| MH-Z19B CO₂ (UART) | TX, RX | more or less CO₂ |
+| KY-040 rotary encoder | CLK, DT, SW | a step either way, the press |
+| SG90 servo | SIG | what it is driven to |
+| DHT22 temperature and humidity | DATA | both |
+| WS2812 LED strip | DIN | its LEDs' colours |
+
+Two I2C parts may share a bus: the same SCL and SDA positions. An analog pin
+goes only where the ADC reaches. Each part's state shows under it as it
+changes, and its controls reach it as `part NAME input ...` on esp-emu's
+control port. esp-emu places its parts when it starts and takes none in or
+out while it runs, so a Kode Dot that is on restarts as a part is plugged
+in or out, as one would plug a sensor in with the board off. A serial part
+reaches UART0 and UART1, the two esp-emu models; kodeOS's console is on the
+USB, so both are free.
+
+kode-sdk's `expansion_io` takes EXP6 for a contact and EXP8 for a knob: a
+push button and a potentiometer there are what it reads.
+
 ## The microSD
 
 The slot holds a card: a card image on the Mac, by default
@@ -500,7 +541,7 @@ stop talking, not the cable go.
 | Console (USB-Serial/JTAG) | ✓ the terminal, the page and a serial port for kcli.py |
 | Wall clock (the P4's RTC) | ✓ set from the network, as on a board |
 | USB-OTG (dock port) | ✓ a device on a cable to a simulated computer: an app's TinyUSB runs as is, the page's "Computer (USB)" mounts its disk or reads its keyboard (below) |
-| Expansion header UARTs | ~ the apps' to open, as on the board; nothing is on their pins |
+| Expansion header J3 | ✓ Espressif's virtual parts on the positions the page picks (below); a serial part reaches UART0 and UART1 only |
 
 With `kode-emu run`, flash does not persist between runs or power cycles:
 each start is from the freshly built image, so an installed app lasts until

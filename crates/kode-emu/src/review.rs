@@ -669,6 +669,7 @@ async fn review_in(
             restrict: s.network == "none",
             save_state: false,
             sd: None,
+            board: None,
             wifi: s.wifi,
         },
         http_port: 0,

@@ -11,6 +11,17 @@ the component kode-emu linked into a build for the emulator, is gone.
 
 ### Added
 
+- **The expansion header J3, with Espressif's own parts.** The window's
+  **Expansion header (J3)** plugs esp-emu's virtual parts into J3's
+  positions: a push button, a potentiometer, an NTC thermistor, an SHT31,
+  an SSD1306 screen (drawn on the card), a TMP123, an MH-Z19B, a KY-040, an
+  SG90 and a DHT22 sensor and a WS2812 strip. Each part's state shows on the
+  card and its controls reach it. They are the `.wasm` modules of
+  Espressif's examples kit for the esp-emu kode-emu runs, fetched once;
+  esp-emu places them as it starts, so plugging one in or out restarts the
+  Kode Dot. kode-sdk's `expansion_io` reads a button and a knob there.
+- Taking the card out (or plugging a part in) right after another change
+  could leave the Kode Dot off: the restart now waits for the old emulator.
 - **A phone for the Bluetooth.** The C5's BLE controller is now Google
   Bumble's virtual one (esp-emu's `--ble-hci`), with a phone on the same
   link that the window's new **Phone (Bluetooth)** drives: it scans,

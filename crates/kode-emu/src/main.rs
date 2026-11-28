@@ -18,6 +18,7 @@ mod install;
 mod ir;
 mod nfc;
 mod panel;
+mod parts;
 mod proto;
 mod review;
 mod rfid;
