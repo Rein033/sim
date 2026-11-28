@@ -48,7 +48,7 @@ const BUTTONS: [(&str, u8); 7] = [
     ("up", kodedot_chips::BTN_UP),
     ("down", kodedot_chips::BTN_DOWN),
 ];
-const SCENARIO_KEYS: [&str; 8] = ["timeout_s", "settle_s", "network", "wifi", "sd", "home_hold", "forbid", "steps"];
+const SCENARIO_KEYS: [&str; 8] = ["timeout_s", "settle_s", "network", "wifi", "sd", "home_reset", "forbid", "steps"];
 /// Each step's kind, in the order a step is recognised by, and the other
 /// keys it may have.
 const STEP_KEYS: [(&str, &[&str]); 6] = [
@@ -181,7 +181,8 @@ pub struct Scenario {
     pub network: String,
     pub wifi: bool,
     pub sd: bool,
-    pub home_hold: bool,
+    /// Reset at the end, as a person leaves an app, and see kodeOS boot.
+    pub home_reset: bool,
     /// Each pattern, and what it says.
     pub forbid: Vec<(String, Pattern)>,
     pub steps: Vec<Step>,
@@ -271,7 +272,7 @@ pub fn check_scenario(s: &Value) -> Result<Scenario, ReviewError> {
         network,
         wifi: flag("wifi"),
         sd: flag("sd"),
-        home_hold: flag("home_hold"),
+        home_reset: flag("home_reset"),
         forbid,
         steps,
     })
@@ -299,8 +300,6 @@ const KODEOS: &str = "kodeos";
 const BOOT_S: f64 = 60.0;
 /// The app booted after its install.
 const START_S: f64 = 60.0;
-/// BOT held: past the SDK's CONFIG_KODEOS_HOME_HOLD (600 ms).
-const HOME_HOLD_S: f64 = 1.0;
 /// A tap: down this long, then up.
 const TAP_S: f64 = 0.1;
 const CARD_MB: u64 = 64;
@@ -575,15 +574,11 @@ async fn play(r: &mut Run, image: &[u8], s: &Scenario) {
         }
     }
 
-    if s.home_hold && r.running() {
+    if s.home_reset && r.running() {
         let mark = r.said();
-        r.buttons(kodedot_chips::BTN_BOT, HOME_HOLD_S).await;
+        b.reset().await;
         let home = r.until(|l| r.app_named(l).filter(|n| n == KODEOS), 30.0, mark).await;
-        r.check(
-            "home_by_hold",
-            home.is_some(),
-            if home.is_some() { "" } else { "BOT held 1 s did not bring kodeOS back" },
-        );
+        r.check("home_by_reset", home.is_some(), if home.is_some() { "" } else { "a reset did not bring kodeOS back" });
         if home.is_some() {
             sleep(2.0).await;
             r.shoot("home");
@@ -906,7 +901,7 @@ mod tests {
         let s = check_scenario(&json!({})).unwrap();
         assert_eq!((s.timeout_s, s.settle_s), (300.0, 5.0));
         assert_eq!(s.network, "none");
-        assert!(s.wifi && s.sd && s.home_hold);
+        assert!(s.wifi && s.sd && s.home_reset);
         assert!(s.forbid.is_empty() && s.steps.is_empty());
     }
 

@@ -14,7 +14,7 @@ boot keyboard's TinyUSB would.
 Like kodeOS, every boot prints its "Project name:" (kodeos); a boot that
 adopts an app from the mailbox runs it ("Project name: app", or
 $FAKE_APP_NAME), whose console echoes; BOT held 0.6 s in the app goes home
-to kodeos, as the SDK's CONFIG_KODEOS_HOME_HOLD does.
+to kodeos, as the SDK's CONFIG_KODEOS_HOME_HOLD does, and a reset too.
 --cosim-tcp takes the board's chips as esp-emu does: it answers a
 Register with a RegisterAck (esp32p4, accepted), prints each pin driven as
 "gpio PIN LEVEL", and when the expander's INT (GPIO 6) goes low it reads
@@ -30,7 +30,7 @@ the receiver and its left slot's loudest sample. Every boot with the chips
 attached tells them of the reset (ChipReset), and paints the panel over DSI:
 its format, sleep out and display on, and a white 2x2 square at (0,0).
 --control-tcp answers "ping" and "reset" with "ok"; a reset prints
-"fake: reset" and boots again. Its
+"fake: reset" and boots kodeOS again, as the board does. Its
 "read-region OFFSET LENGTH FILE" reads the flash's partition table (the
 --firmware file's, or kode-sdk's with app_pending at 0x1A00000; none with
 $FAKE_NO_MAILBOX) and "write-region OFFSET FILE" writes the flash, printed
@@ -157,6 +157,7 @@ async def main() -> int:
                 await cwriter.drain()
                 if cmd == "reset" and answer == "ok":
                     print("fake: reset", flush=True)
+                    mode[0] = "kodeos"                     # a reset boots kodeOS, as on the board
                     await boot()
 
         await asyncio.start_server(on_control, chost, int(cport))

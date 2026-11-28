@@ -269,10 +269,9 @@ With no SD card in the emulator, kcli installs into the apps region and
 kodeOS reboots into the app. kcli needs pyserial (any ESP-IDF Python has
 it).
 
-Going home from an app works as on the board: hold the bottom button (the
-SDK's CONFIG_KODEOS_HOME_HOLD, 600 ms), or reset - the page's **Reset**, or
-BOT + PAD_LEFT held about a second (B and ← together on the keyboard), the
-board's reset circuit. Any reset boots kodeOS, the app still installed.
+Going home from an app is a reset, as on the board: the page's **Reset**,
+or BOT + PAD_LEFT held about a second (B and ← together on the keyboard),
+the board's reset circuit. A reset boots kodeOS, the app still installed.
 
 Power works as on the board: unplug USB on the page, then `sleep`, and the
 Kode Dot switches itself off (the BQ25896's BATFET opens); the bottom button
@@ -282,8 +281,8 @@ Kode Dot switches itself off (the BQ25896's BATFET opens); the bottom button
 
 For apps.kode.diy: an app put through a scenario in a Kode Dot of its own,
 headless, with a verdict. It boots kodeOS from a fresh flash, installs the
-app as a person would, plays the scenario and holds the bottom button to
-check the app goes home.
+app as a person would, plays the scenario and resets to check kodeOS comes
+back, as a person leaves an app.
 
 ```
 kode-emu review <app>.bin [scenario.json] --out review/ --kodeos <kodeOS>
@@ -298,7 +297,7 @@ optional:
 ```json
 {
   "timeout_s": 300, "settle_s": 5, "network": "none", "wifi": true, "sd": true,
-  "home_hold": true, "forbid": ["E \\(\\d+\\) mytag"],
+  "home_reset": true, "forbid": ["E \\(\\d+\\) mytag"],
   "steps": [
     {"expect_console": "LVGL running", "timeout_s": 30},
     {"button": "top", "hold_ms": 150},
@@ -313,7 +312,7 @@ optional:
 Buttons are `top`, `bottom`, `left`, `right`, `up`, `down` (the pad); taps
 are on the 410×502 screen. Out come `verdict.json` - `ok`, and each check
 with its detail: `kodeos_boots`, `installs`, `app_starts`, each
-`expect_console`, `home_by_hold`, `no_crash` (a panic, a watchdog, an abort,
+`expect_console`, `home_by_reset`, `no_crash` (a panic, a watchdog, an abort,
 a failed assert), each `forbid` - `console.log` and the screenshots
 (`kodeos.png`, `app.png`, the scenario's, `home.png`, `failed.png`). The exit
 code is 0 when it passed, 1 when a check failed, 2 when it could not run (not
