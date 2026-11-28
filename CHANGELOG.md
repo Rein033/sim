@@ -29,6 +29,9 @@ the component kode-emu linked into a build for the emulator, is gone.
 - **The clock is set from the network**, as on a board. With no network
   (`--no-internet`, a review's) it stays unset and kodeOS asks for the time.
 - `kode-emu review` takes an app built for the board, since every app is.
+- **`kode-emu review` leaves the app with a reset**, as a person does on the
+  board, instead of holding the bottom button: the check is `home_by_reset`,
+  and the scenario's `home_hold` is `home_reset`.
 
 ### Removed
 

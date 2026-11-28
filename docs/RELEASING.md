@@ -12,8 +12,7 @@
 3. **By hand, once:**
    - `kode-emu run` on KodeOS (kodediy/KodeOS), from a clean cache. Touch, the buttons,
      the LED, sound and the console on the page.
-   - `kode-emu install` an app into it, then go home by the held bottom
-     button.
+   - `kode-emu install` an app into it, then go home with a reset.
 4. **The version:** `version` in each `crates/*/Cargo.toml`, and a new
    section at the top of `CHANGELOG.md` with the date.
 5. **Merge to main, tag, release:**

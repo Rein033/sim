@@ -363,7 +363,7 @@ async def test_kodeos_with_no_way_out_does_not_know_the_time(exe, kodeos, tmp_pa
 
 async def test_review_puts_a_real_app_through_kodeos(exe, kodeos, display_lvgl, tmp_path):
     """kode-emu review end to end: kodeOS boots, the app is installed and
-    boots, the scenario plays, BOT held brings kodeOS back, nothing crashed."""
+    boots, the scenario plays, a reset brings kodeOS back, nothing crashed."""
     os_dir = tmp_path / "kodeos"
     os_dir.mkdir()
     (os_dir / "merged-binary.bin").symlink_to(kodeos["merged_bin"])
@@ -382,7 +382,7 @@ async def test_review_puts_a_real_app_through_kodeos(exe, kodeos, display_lvgl, 
     v = json.loads((out / "verdict.json").read_text())
     assert r.returncode == 0 and v["ok"], json.dumps(v, indent=2) + r.stderr[-2000:]
     assert [c["name"] for c in v["checks"]] == ["kodeos_boots", "installs", "app_starts",
-                                                "expect_console: LVGL running", "home_by_hold", "no_crash"]
+                                                "expect_console: LVGL running", "home_by_reset", "no_crash"]
     for name in ("kodeos.png", "app.png", "after_right.png", "home.png"):
         assert (out / name).stat().st_size > 1000, name
 

@@ -55,7 +55,7 @@ def test_an_app_that_does_what_the_scenario_asks_passes(exe, setup):
     assert rc == 0, (v, err)
     assert v["ok"] is True
     assert checks(v) == {"kodeos_boots": True, "installs": True, "app_starts": True,
-                         "expect_console: echo: hola": True, "home_by_hold": True, "no_crash": True}
+                         "expect_console: echo: hola": True, "home_by_reset": True, "no_crash": True}
     assert list(v) == ["ok", "checks", "screenshots", "log", "duration_s"]
     assert v["screenshots"] == ["kodeos.png", "app.png", "after.png", "home.png"]
     assert v["log"] == "console.log" and isinstance(v["duration_s"], float)
@@ -71,7 +71,7 @@ def test_an_app_that_does_what_the_scenario_asks_passes(exe, setup):
 def test_a_screenshot_is_the_screen_as_a_png(exe, setup):
     """The fake paints a 2x2 white square at (0, 0) on a dark screen."""
     tmp, kodeos, app = setup
-    rc, v, out, _ = run(exe, tmp, kodeos, app, {"settle_s": 0.2, "home_hold": False})
+    rc, v, out, _ = run(exe, tmp, kodeos, app, {"settle_s": 0.2, "home_reset": False})
     assert rc == 0, v
     png = (out / "app.png").read_bytes()
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
@@ -81,7 +81,7 @@ def test_a_screenshot_is_the_screen_as_a_png(exe, setup):
     stride = 1 + 410 * 3
     assert rows[1:7] == b"\xff" * 6 and rows[7:10] == b"\x00" * 3
     assert rows[stride + 1:stride + 7] == b"\xff" * 6 and rows[2 * stride + 1:2 * stride + 4] == b"\x00" * 3
-    assert "home_by_hold" not in checks(v)
+    assert "home_by_reset" not in checks(v)
 
 
 def test_an_app_that_crashes_fails(exe, setup):
@@ -106,7 +106,7 @@ def test_what_the_console_never_says_fails_the_review(exe, setup):
 
 def test_what_the_console_must_not_say_fails_the_review(exe, setup):
     tmp, kodeos, app = setup
-    rc, v, _, _ = run(exe, tmp, kodeos, app, {"settle_s": 0.2, "home_hold": False, "forbid": ["echo: b[a-z]d"],
+    rc, v, _, _ = run(exe, tmp, kodeos, app, {"settle_s": 0.2, "home_reset": False, "forbid": ["echo: b[a-z]d"],
                                               "steps": [{"console": "bad"}, {"wait": 0.3}]})
     assert rc == 1
     assert checks(v)["forbid: echo: b[a-z]d"] is False
@@ -200,7 +200,7 @@ def test_a_screenshot_goes_nowhere_but_the_out_folder(exe, setup):
 def test_a_pattern_is_python_s(exe, setup):
     """Braces that quantify nothing are braces, and lookarounds work, as in Python's re."""
     tmp, kodeos, app = setup
-    rc, v, _, err = run(exe, tmp, kodeos, app, {"settle_s": 0.2, "home_hold": False, "forbid": [r"(?<=echo: )bad"],
+    rc, v, _, err = run(exe, tmp, kodeos, app, {"settle_s": 0.2, "home_reset": False, "forbid": [r"(?<=echo: )bad"],
                                                 "steps": [{"console": '{"ok":true}'},
                                                           {"expect_console": '{"ok":true}', "timeout_s": 5},
                                                           {"console": "temp=21"},
