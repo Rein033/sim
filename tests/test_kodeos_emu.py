@@ -407,3 +407,31 @@ async def test_the_computer_on_the_usb_c_port_finds_kodeos_s_own_usb(exe, kodeos
         assert "(2, 2, 0)" in config and "(10, 0, 0)" in config, k.usb.get("log")
     finally:
         await k.stop()
+
+
+async def test_with_the_computer_plugged_in_the_console_goes_through_kodeos_s_usb_serial_port(exe, kodeos, tmp_path):
+    """With a computer on the cable, kodeOS's dock console is a serial port
+    to it, and the console's input goes through that port: USB's pace and
+    its flow control, so a file_put of 40 KB arrives whole and fast, where
+    the USB-Serial/JTAG takes it 64 bytes at a time (esp-emulator#86)."""
+    k = await boot(exe, tmp_path, kodeos)
+    try:
+        await console_line(k, r"kdrv\.apps apps region ready", 60)
+        await k.send_json({"usb": {"cmd": "plug"}})
+        loop = asyncio.get_running_loop()
+        end = loop.time() + 30
+        while loop.time() < end and k.usb.get("stage") != "serial":
+            await asyncio.sleep(0.2)
+        assert k.usb.get("stage") == "serial", json.dumps(k.usb)[:2000]
+        assert any("a serial port" in l for l in k.usb.get("log", [])), k.usb.get("log")
+        await console_ready(k)
+        _, until = heard_from(k)
+        data = bytes(range(256)) * 160
+        t0 = time.monotonic()
+        await put_file(k, until, "/storage/cdc.bin", data)
+        took = time.monotonic() - t0
+        print(f"\nfile_put through the USB serial port: {len(data)} bytes in {took:.2f} s")
+        no_panic(k)
+    finally:
+        await k.stop()
+
