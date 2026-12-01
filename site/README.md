@@ -9,7 +9,7 @@ The download page and the install scripts, meant for `sim.kode.diy`:
 | `install-linux.sh` | `https://sim.kode.diy/install-linux.sh` |
 | `install-windows.ps1` | `https://sim.kode.diy/install-windows.ps1` |
 
-Each script installs what kode-sim needs, then kode-sim itself and kodeOS.
+Each script installs what kode-emu needs, then kode-emu itself and kodeOS.
 It starts kodeOS in the simulator and opens the Kode Dot in Chrome. The pieces it installs are:
 
 - the system packages;

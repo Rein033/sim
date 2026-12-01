@@ -1,24 +1,24 @@
 #!/bin/bash
-# kode-sim for macOS (Apple silicon): install everything, then start kodeOS
+# kode-emu for macOS (Apple silicon): install everything, then start kodeOS
 # in the simulator and open the Kode Dot in Chrome.
 #
 #   curl -fsSL https://sim.kode.diy/install-mac.sh | bash
 #
-# Run it again any time: it skips what is already there, updates kode-sim and
+# Run it again any time: it skips what is already there, updates kode-emu and
 # kodeOS, and starts the simulator.
 set -e
 
 KODE_HOME="${KODE_HOME:-$HOME/kode}"
 IDF_VERSION="v6.1"
 IDF="$HOME/.espressif/v6.1/esp-idf"
-PORT="${KODE_SIM_PORT:-8765}"
+PORT="${KODE_EMU_PORT:-8765}"
 URL="http://127.0.0.1:$PORT/"
 
 say() { printf '\n\033[1;33m== %s\033[0m\n' "$*"; }
 fail() { printf '\n\033[1;31m%s\033[0m\n' "$*"; exit 1; }
 
 [ "$(uname -s)" = "Darwin" ] || fail "This is the macOS script. Use install-linux.sh or install-windows.ps1."
-[ "$(uname -m)" = "arm64" ] || fail "kode-sim needs a Mac with Apple silicon (M1 or later)."
+[ "$(uname -m)" = "arm64" ] || fail "kode-emu needs a Mac with Apple silicon (M1 or later)."
 
 say "Homebrew"
 if ! command -v brew >/dev/null 2>&1 && [ ! -x /opt/homebrew/bin/brew ]; then
@@ -43,17 +43,17 @@ if [ ! -d "$IDF" ]; then
 fi
 (cd "$IDF" && ./install.sh esp32p4,esp32c5 >/dev/null)
 
-say "kode-sim"
+say "kode-emu"
 mkdir -p "$KODE_HOME" "$HOME/.local/bin"
-if [ -d "$KODE_HOME/kode-sim/.git" ]; then
-    git -C "$KODE_HOME/kode-sim" pull --ff-only
+if [ -d "$KODE_HOME/kode-emu/.git" ]; then
+    git -C "$KODE_HOME/kode-emu" pull --ff-only
 else
-    git clone https://github.com/kodediy/kode-sim.git "$KODE_HOME/kode-sim"
+    git clone https://github.com/kodediy/kode-emu.git "$KODE_HOME/kode-emu"
 fi
-(cd "$KODE_HOME/kode-sim" && cargo build --release)
-ln -sf "$KODE_HOME/kode-sim/target/release/kode-sim" "$HOME/.local/bin/kode-sim"
+(cd "$KODE_HOME/kode-emu" && cargo build --release)
+ln -sf "$KODE_HOME/kode-emu/target/release/kode-emu" "$HOME/.local/bin/kode-emu"
 grep -q '.local/bin' "$HOME/.zshrc" 2>/dev/null || echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.zshrc"
-# kode-sim finds ESP-IDF through IDF_PATH in every new terminal.
+# kode-emu finds ESP-IDF through IDF_PATH in every new terminal.
 grep -q 'IDF_PATH=' "$HOME/.zshrc" 2>/dev/null || echo "export IDF_PATH=\"$IDF\"" >> "$HOME/.zshrc"
 
 say "kodeOS"
@@ -66,11 +66,11 @@ git -C "$KODE_HOME/KodeOS" submodule update --init --recursive
 
 say "Starting the Kode Dot (the first build of kodeOS takes a while)"
 . "$IDF/export.sh" >/dev/null
-"$HOME/.local/bin/kode-sim" run --no-open --port "$PORT" "$KODE_HOME/KodeOS" &
+"$HOME/.local/bin/kode-emu" run --no-open --port "$PORT" "$KODE_HOME/KodeOS" &
 SIM=$!
 trap 'kill $SIM 2>/dev/null' INT TERM
 until curl -s -o /dev/null "$URL"; do
-    kill -0 $SIM 2>/dev/null || fail "kode-sim stopped: read its messages above."
+    kill -0 $SIM 2>/dev/null || fail "kode-emu stopped: read its messages above."
     sleep 2
 done
 open -na "Google Chrome" --args --app="$URL" --window-size=520,760 2>/dev/null || open "$URL"

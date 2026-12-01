@@ -1,4 +1,4 @@
-# kode-sim for Windows 10/11: through WSL 2 (Ubuntu), since the ESP32-P4
+# kode-emu for Windows 10/11: through WSL 2 (Ubuntu), since the ESP32-P4
 # emulator runs on Linux and macOS. Installs WSL and Ubuntu when they are
 # missing, runs the Linux installer inside Ubuntu, then opens the Kode Dot in
 # Chrome on Windows.
@@ -14,7 +14,7 @@ $Distro = "Ubuntu"
 
 function Say($t) { Write-Host "`n== $t" -ForegroundColor Yellow }
 
-if (-not [Environment]::Is64BitOperatingSystem) { throw "kode-sim needs 64-bit Windows." }
+if (-not [Environment]::Is64BitOperatingSystem) { throw "kode-emu needs 64-bit Windows." }
 
 Say "WSL 2"
 $wslOk = $false
@@ -44,7 +44,7 @@ if (-not $chrome) {
     catch { Write-Host "Chrome could not be installed: the Kode Dot opens in your default browser." }
 }
 
-Say "kode-sim inside Ubuntu (asks for your Linux password once)"
+Say "kode-emu inside Ubuntu (asks for your Linux password once)"
 # The Linux installer does the rest, starts the simulator and opens this
 # Windows' Chrome itself; WSL forwards 127.0.0.1 to Windows.
-wsl.exe -d $Distro -- bash -lc "curl -fsSL $LinuxScript -o /tmp/kode-sim-install.sh && bash /tmp/kode-sim-install.sh"
+wsl.exe -d $Distro -- bash -lc "curl -fsSL $LinuxScript -o /tmp/kode-emu-install.sh && bash /tmp/kode-emu-install.sh"
